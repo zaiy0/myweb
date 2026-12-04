@@ -1,4 +1,4 @@
-# Panduan Kontrak API – Kopi Sela
+# Panduan Kontrak API – Kopi Kami
 
 > **Single Source of Truth:** [kopi-sela-openapi.yaml](./kopi-sela-openapi.yaml)
 > **Tipe TypeScript (otomatis):** [src/types/openapi.generated.ts](./src/types/openapi.generated.ts) & [src/types/api.ts](./src/types/api.ts)
