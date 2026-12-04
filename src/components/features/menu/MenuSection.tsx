@@ -1,104 +1,152 @@
 "use client";
 
-import { ProductCard } from "@/components/features/menu/ProductCard";
-import { ProductCustomizer } from "@/components/features/menu/ProductCustomizer";
-import { Section } from "@/components/ui/Section";
-import type { Menu, Product } from "@/types";
+import { useStore } from "@/components/features/store/StoreProvider";
+import { ProductArtwork } from "@/components/ui/Icons";
+import { getProductVisual } from "@/lib/catalogFallback";
+import type { ApiSchemas } from "@/types/api";
+import type { CSSProperties } from "react";
 import { useState } from "react";
 
-const CATEGORY_EMOJI: Record<string, string> = {
-  Kopi: "☕",
-  "Non-Kopi": "🍵",
-  Snack: "🥐",
+const CATEGORY_ICONS: Record<string, string> = {
+  Semua: "#i-all",
+  Kopi: "#cup",
+  "Non-kopi": "#i-cold",
+  "Non-Kopi": "#i-cold",
+  Snack: "#i-cake",
 };
 
-const ALL = "ALL";
+const fmtRp = (n: number) => `Rp ${n.toLocaleString("id-ID")}`;
 
-export function MenuSection({ menu }: { menu: Menu }) {
-  const [activeCategory, setActiveCategory] = useState<string>(ALL);
-  const [selected, setSelected] = useState<Product | null>(null);
+export function MenuSection({ menu }: { menu: ApiSchemas["MenuResponse"] }) {
+  const { openProduct } = useStore();
+  const [activeCat, setActiveCat] = useState("Semua");
+  const [query, setQuery] = useState("");
 
-  const emojiOf = (product: Product) =>
-    CATEGORY_EMOJI[
-      menu.categories.find((c) => c.id === product.categoryId)?.name ?? ""
-    ] ?? "☕";
-
-  const featured = menu.products.filter((product) => product.isFeatured);
-  const visible =
-    activeCategory === ALL
-      ? menu.products
-      : menu.products.filter((p) => String(p.categoryId) === activeCategory);
+  const catNameById = new Map(
+    menu.categories.map((c) => [c.id ?? "", c.name ?? ""]),
+  );
 
   const tabs = [
-    { id: ALL, name: "Semua" },
-    ...menu.categories.map((c) => ({ id: String(c.id), name: c.name })),
+    "Semua",
+    ...menu.categories.map((c) => c.name ?? "").filter(Boolean),
   ];
 
+  const q = query.trim().toLowerCase();
+  const filtered = menu.products.filter((product) => {
+    const catName = catNameById.get(product.category_id ?? "") ?? "";
+    const matchCat = activeCat === "Semua" || catName === activeCat;
+    const matchQuery =
+      !q ||
+      `${product.name} ${product.description ?? ""}`.toLowerCase().includes(q);
+    return matchCat && matchQuery;
+  });
+
   return (
-    <>
-      <Section
-        id="favorit"
-        title="Favorit & promo"
-        subtitle="Menu pilihan dan penawaran terbaru untukmu."
-      >
-        <p className="mb-4 rounded-2xl bg-coffee-600 px-4 py-3 text-sm text-white">
-          Pakai kode <strong>SELA10</strong> di keranjang untuk diskon 10%.
-        </p>
-        <div className="grid gap-3 sm:grid-cols-2">
-          {featured.map((product) => (
-            <ProductCard
-              key={product.id}
-              product={product}
-              emoji={emojiOf(product)}
-              onSelect={setSelected}
-            />
-          ))}
-        </div>
-      </Section>
+    <section className="kk-sec" id="menu">
+      <nav className="kk-crumb" aria-label="Breadcrumb">
+        <ol>
+          <li>
+            <a href="#top">Beranda</a>
+          </li>
+          {activeCat === "Semua" ? (
+            <li aria-current="page">Menu</li>
+          ) : (
+            <>
+              <li>
+                <a
+                  href="#menu"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setActiveCat("Semua");
+                  }}
+                >
+                  Menu
+                </a>
+              </li>
+              <li aria-current="page">{activeCat}</li>
+            </>
+          )}
+        </ol>
+      </nav>
 
-      <Section
-        id="menu"
-        title="Menu kami"
-        subtitle="Pilih kategori, lalu ketuk menu untuk mengatur pesananmu."
+      <div
+        className="kk-head"
+        style={{ justifyContent: "center", textAlign: "center" }}
       >
-        <div className="mb-4 flex gap-2 overflow-x-auto pb-1" role="tablist">
-          {tabs.map((tab) => (
-            <button
-              key={tab.id}
-              role="tab"
-              aria-selected={activeCategory === tab.id}
-              onClick={() => setActiveCategory(tab.id)}
-              className={`shrink-0 rounded-full px-4 py-1.5 text-sm font-semibold transition ${
-                activeCategory === tab.id
-                  ? "bg-coffee-600 text-white"
-                  : "bg-latte text-coffee-700 hover:bg-latte/70"
-              }`}
-            >
-              {tab.name}
-            </button>
-          ))}
+        <div>
+          <h2>Menu kami</h2>
+          <p className="kk-sub">
+            Pilih kategori, lalu ketuk menu untuk mengatur pesananmu.
+          </p>
         </div>
-        {visible.length === 0 ? (
-          <p className="text-coffee-700">Belum ada menu di kategori ini.</p>
+      </div>
+
+      <div className="kk-tabs" role="group" aria-label="Kategori menu">
+        {tabs.map((cat) => (
+          <button
+            key={cat}
+            type="button"
+            aria-pressed={activeCat === cat}
+            onClick={() => setActiveCat(cat)}
+          >
+            <span className="kk-ic">
+              <svg aria-hidden="true">
+                <use href={CATEGORY_ICONS[cat] ?? "#cup"} />
+              </svg>
+            </span>
+            {cat}
+          </button>
+        ))}
+      </div>
+
+      <label className="kk-srch">
+        <input
+          type="search"
+          className="kk-input"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Cari menu, misalnya matcha"
+          aria-label="Cari menu"
+        />
+      </label>
+
+      <div className="kk-grid" aria-live="polite">
+        {filtered.length === 0 ? (
+          <p className="kk-sub">
+            Tidak ada menu yang cocok. Coba kata kunci lain.
+          </p>
         ) : (
-          <div className="grid gap-3 sm:grid-cols-2">
-            {visible.map((product) => (
-              <ProductCard
+          filtered.map((product) => {
+            const visual = getProductVisual(product.name);
+            return (
+              <button
                 key={product.id}
-                product={product}
-                emoji={emojiOf(product)}
-                onSelect={setSelected}
-              />
-            ))}
-          </div>
+                type="button"
+                className="kk-card"
+                disabled={!product.available}
+                onClick={() => openProduct(product)}
+              >
+                <span
+                  className="kk-ph"
+                  style={{ "--h": visual.hue } as CSSProperties}
+                >
+                  <ProductArtwork visual={visual} />
+                </span>
+                <span className="kk-cb">
+                  <span className="kk-nm">{product.name}</span>
+                  <span className="kk-ds">{product.description}</span>
+                  <span className="kk-row">
+                    <span className="kk-price">{fmtRp(product.base_price)}</span>
+                    <span className="kk-add">
+                      {product.available ? "Pesan" : "Habis"}
+                    </span>
+                  </span>
+                </span>
+              </button>
+            );
+          })
         )}
-      </Section>
-
-      <ProductCustomizer
-        product={selected}
-        options={menu.options}
-        onClose={() => setSelected(null)}
-      />
-    </>
+      </div>
+    </section>
   );
 }
