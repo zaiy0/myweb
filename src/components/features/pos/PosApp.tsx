@@ -1,0 +1,423 @@
+"use client";
+
+import { OrdersBoard } from "@/components/features/pos/OrdersBoard";
+import {
+  AdjustStockDialog,
+  CancelOrderDialog,
+  ConfirmCashDialog,
+  NewIngredientDialog,
+  ReceiptDialog,
+  WalkInOrderDialog,
+} from "@/components/features/pos/PosDialogs";
+import { StockView } from "@/components/features/pos/StockView";
+import {
+  formatHM,
+  type StaffOrderView,
+  type StockSnapshot,
+} from "@/components/features/pos/types";
+import type { PosSession } from "@/lib/googleAuth";
+import type { ApiSchemas } from "@/types/api";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useState } from "react";
+
+interface PosAppProps {
+  session: PosSession;
+  initialMenu: ApiSchemas["MenuResponse"];
+}
+
+type ModalState =
+  | { type: "none" }
+  | { type: "cash"; order: StaffOrderView }
+  | { type: "cancel"; order: StaffOrderView }
+  | { type: "receipt"; order: StaffOrderView }
+  | { type: "walkin" }
+  | { type: "adjust"; ingredient: ApiSchemas["Ingredient"] }
+  | { type: "new-ingredient" };
+
+export function PosApp({ session, initialMenu }: PosAppProps) {
+  const router = useRouter();
+  const [tab, setTab] = useState<"orders" | "stock">("orders");
+  const [orders, setOrders] = useState<StaffOrderView[]>([]);
+  const [stock, setStock] = useState<StockSnapshot | null>(null);
+  const [menu, setMenu] = useState<ApiSchemas["MenuResponse"]>(initialMenu);
+  const [modal, setModal] = useState<ModalState>({ type: "none" });
+  const [toast, setToast] = useState("");
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(""), 3400);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const refreshAll = useCallback(async () => {
+    try {
+      const [ordRes, stkRes, menuRes] = await Promise.all([
+        fetch("/api/v1/staff/orders", { cache: "no-store" }),
+        fetch("/api/v1/stock/ingredients", { cache: "no-store" }),
+        fetch("/api/v1/menu", { cache: "no-store" }),
+      ]);
+      if (ordRes.status === 401) {
+        router.refresh();
+        return;
+      }
+      if (ordRes.ok) {
+        const d = (await ordRes.json()) as { data: StaffOrderView[] };
+        setOrders(d.data);
+      }
+      if (stkRes.ok) {
+        setStock((await stkRes.json()) as StockSnapshot);
+      }
+      if (menuRes.ok) {
+        setMenu((await menuRes.json()) as ApiSchemas["MenuResponse"]);
+      }
+    } catch {
+      // ignore transient network error
+    }
+  }, [router]);
+
+  // Sinkronisasi berkala setiap 3 detik agar pesanan dari web pembeli langsung tampil
+  useEffect(() => {
+    refreshAll();
+    const timer = setInterval(refreshAll, 3000);
+    return () => clearInterval(timer);
+  }, [refreshAll]);
+
+  const toggleTheme = () => {
+    const root = document.documentElement;
+    const isDark = root.dataset.theme
+      ? root.dataset.theme === "dark"
+      : window.matchMedia("(prefers-color-scheme: dark)").matches;
+    root.dataset.theme = isDark ? "light" : "dark";
+  };
+
+  const handleLogout = async () => {
+    await fetch("/api/auth/logout", { method: "POST" });
+    router.refresh();
+  };
+
+  const handleStartOrder = async (order: StaffOrderView) => {
+    const res = await fetch(`/api/v1/staff/orders/${order.order_no}/start`, {
+      method: "POST",
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error?.message ?? "Gagal memulai pesanan.");
+      return;
+    }
+    showToast(`${order.order_no} mulai diproses. Stok bahan dikurangi.`);
+    refreshAll();
+  };
+
+  const handleCompleteOrder = async (order: StaffOrderView) => {
+    const res = await fetch(`/api/v1/staff/orders/${order.order_no}/ready`, {
+      method: "POST",
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error?.message ?? "Gagal menyelesaikan pesanan.");
+      return;
+    }
+    showToast(`${order.order_no} selesai. Panggil ${order.customer_name}.`);
+    refreshAll();
+  };
+
+  const handleMarkEmpty = async (ing: ApiSchemas["Ingredient"]) => {
+    const res = await fetch(`/api/v1/stock/ingredients/${ing.id}/mark-empty`, {
+      method: "POST",
+    });
+    if (!res.ok) {
+      showToast("Gagal menandai bahan habis.");
+      return;
+    }
+    showToast(`${ing.name} ditandai habis. Menu terkait otomatis nonaktif.`);
+    refreshAll();
+  };
+
+  const myTasksCount = orders.filter((o) =>
+    session.role === "kasir"
+      ? o.status === "pending_payment"
+      : o.status === "paid" || o.status === "preparing",
+  ).length;
+
+  const lowStockCount =
+    stock?.ingredients.filter((i) => i.status !== "ok").length ?? 0;
+
+  return (
+    <div className="pos-root">
+      <header className="pos-top kk-glass">
+        <div className="pos-brand">
+          <span className="pos-logo">
+            <svg aria-hidden="true">
+              <use href="#cup" />
+            </svg>
+          </span>
+          <div>
+            <b>Kopi Kami</b>
+            <small>POS kasir dan barista</small>
+          </div>
+        </div>
+
+        <div className="pos-tr">
+          <Link href="/" className="pos-btn out" style={{ textDecoration: "none" }}>
+            Web Pembeli
+          </Link>
+          <button
+            type="button"
+            className="kk-ib"
+            onClick={toggleTheme}
+            aria-label="Ganti tema terang atau gelap"
+          >
+            ◐
+          </button>
+          <div className="pos-me">
+            <span className="pos-av">
+              {session.picture ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={session.picture}
+                  alt={session.full_name}
+                  width={40}
+                  height={40}
+                  style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                />
+              ) : (
+                session.full_name.charAt(0).toUpperCase()
+              )}
+            </span>
+            <div>
+              <small>
+                <i className="pos-dot" />
+                Sedang melayani
+              </small>
+              <b style={{ display: "block", lineHeight: 1.2 }}>
+                {session.full_name} · {session.role === "kasir" ? "Kasir" : "Barista"}
+              </b>
+              <small>Sejak {formatHM(session.logged_in_at)}</small>
+            </div>
+            <button type="button" className="pos-btn out" onClick={handleLogout}>
+              Keluar
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <div className="pos-app" style={{ paddingBottom: 0, marginBottom: "10px" }}>
+        <nav className="pos-tabs" role="tablist" aria-label="Tampilan">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "orders"}
+            onClick={() => setTab("orders")}
+          >
+            Pesanan
+            {myTasksCount > 0 && <b>{myTasksCount}</b>}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "stock"}
+            onClick={() => setTab("stock")}
+          >
+            Stok dan menu
+            {lowStockCount > 0 && <b>{lowStockCount}</b>}
+          </button>
+        </nav>
+      </div>
+
+      <main className="pos-app">
+        {tab === "orders" ? (
+          <OrdersBoard
+            role={session.role}
+            orders={orders}
+            onConfirmCash={(order) => setModal({ type: "cash", order })}
+            onCancel={(order) => setModal({ type: "cancel", order })}
+            onStart={handleStartOrder}
+            onComplete={handleCompleteOrder}
+            onPrintReceipt={(order) => setModal({ type: "receipt", order })}
+            onOpenWalkIn={() => setModal({ type: "walkin" })}
+          />
+        ) : (
+          <StockView
+            role={session.role}
+            stock={stock}
+            onAdjust={(ingredient) => setModal({ type: "adjust", ingredient })}
+            onMarkEmpty={handleMarkEmpty}
+            onAddNew={() => setModal({ type: "new-ingredient" })}
+          />
+        )}
+      </main>
+
+      <footer className="pos-foot kk-glass">
+        <div className="pos-fg">
+          <div>
+            <div className="pos-brand">
+              <span className="pos-logo">
+                <svg aria-hidden="true">
+                  <use href="#cup" />
+                </svg>
+              </span>
+              <div>
+                <b>Kopi Kami</b>
+                <small>POS kasir dan barista</small>
+              </div>
+            </div>
+            <p style={{ marginTop: "12px", color: "var(--mu)" }}>
+              Pesan online, bayar mudah, ambil tanpa antre.
+            </p>
+          </div>
+          <div>
+            <h3 style={{ fontSize: "16px", margin: "0 0 8px" }}>Pembagian tugas</h3>
+            <p style={{ margin: "0 0 8px", color: "var(--mu)" }}>
+              <b>Kasir</b>
+              <br />
+              Terima pembayaran dan uang, buat pesanan di kasir, batalkan pesanan dengan alasan, dan cetak struk.
+            </p>
+            <p style={{ margin: 0, color: "var(--mu)" }}>
+              <b>Barista</b>
+              <br />
+              Buat pesanan yang sudah dibayar dan atur stok bahan. Tidak menangani uang.
+            </p>
+          </div>
+          <div>
+            <h3 style={{ fontSize: "16px", margin: "0 0 8px" }}>Bantuan</h3>
+            <p style={{ margin: "0 0 8px", color: "var(--mu)" }}>
+              Jam operasional 08.00–21.00
+            </p>
+            <p style={{ margin: 0, color: "var(--mu)" }}>
+              Login menggunakan akun Google terdaftar.
+            </p>
+          </div>
+        </div>
+        <p style={{ textAlign: "center", color: "var(--mu)", fontSize: "13px", margin: "20px 0 0" }}>
+          © {new Date().getFullYear()} Kopi Kami · POS
+        </p>
+      </footer>
+
+      {/* Modals */}
+      {modal.type === "cash" && (
+        <ConfirmCashDialog
+          order={modal.order}
+          onClose={() => setModal({ type: "none" })}
+          onSubmit={async (cashReceived) => {
+            const res = await fetch(
+              `/api/v1/staff/orders/${modal.order.order_no}/payment/confirm-cash`,
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ cash_received: cashReceived }),
+              },
+            );
+            const data = await res.json();
+            if (!res.ok) {
+              showToast(data.error?.message ?? "Gagal konfirmasi pembayaran.");
+              return;
+            }
+            showToast(`Pembayaran ${modal.order.order_no} diterima. Masuk Waiting list barista.`);
+            await refreshAll();
+            setModal({ type: "receipt", order: data as StaffOrderView });
+          }}
+        />
+      )}
+
+      {modal.type === "cancel" && (
+        <CancelOrderDialog
+          order={modal.order}
+          onClose={() => setModal({ type: "none" })}
+          onSubmit={async (reason, note) => {
+            const res = await fetch(
+              `/api/v1/staff/orders/${modal.order.order_no}/cancel`,
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ reason, note }),
+              },
+            );
+            const data = await res.json();
+            if (!res.ok) {
+              showToast(data.error?.message ?? "Gagal membatalkan pesanan.");
+              return;
+            }
+            showToast(`${modal.order.order_no} dibatalkan: ${reason}.`);
+            setModal({ type: "none" });
+            refreshAll();
+          }}
+        />
+      )}
+
+      {modal.type === "receipt" && (
+        <ReceiptDialog
+          order={modal.order}
+          cashierName={session.full_name}
+          onClose={() => setModal({ type: "none" })}
+        />
+      )}
+
+      {modal.type === "walkin" && (
+        <WalkInOrderDialog
+          menu={menu}
+          onClose={() => setModal({ type: "none" })}
+          onCreated={(created) => {
+            showToast(`Pesanan ${created.order_no} dibuat. Masuk Waiting list barista.`);
+            refreshAll();
+            setModal({ type: "receipt", order: created });
+          }}
+        />
+      )}
+
+      {modal.type === "adjust" && (
+        <AdjustStockDialog
+          ingredient={modal.ingredient}
+          onClose={() => setModal({ type: "none" })}
+          onSave={async (quantity, note) => {
+            const res = await fetch(
+              `/api/v1/stock/ingredients/${modal.ingredient.id}/adjustments`,
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ quantity, note }),
+              },
+            );
+            if (!res.ok) {
+              showToast("Gagal memperbarui stok.");
+              return;
+            }
+            showToast(`${modal.ingredient.name}: stok diperbarui.`);
+            setModal({ type: "none" });
+            refreshAll();
+          }}
+        />
+      )}
+
+      {modal.type === "new-ingredient" && (
+        <NewIngredientDialog
+          onClose={() => setModal({ type: "none" })}
+          onSave={async (payload) => {
+            const res = await fetch("/api/v1/stock/ingredients", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(payload),
+            });
+            const data = await res.json();
+            if (!res.ok) {
+              throw new Error(data.error?.message ?? "Gagal menambah bahan.");
+            }
+            showToast(`Bahan baru ditambahkan: ${payload.name}.`);
+            setModal({ type: "none" });
+            refreshAll();
+          }}
+        />
+      )}
+
+      {toast && (
+        <div className="pos-toast" role="status" aria-live="polite">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,5 +1,6 @@
 import { SEED_MENU } from "@/lib/catalogFallback";
 import { db } from "@/lib/db";
+import { getMissingIngredientsForProduct } from "@/services/posStore";
 import type { ApiSchemas } from "@/types/api";
 
 interface CategoryRow {
@@ -44,9 +45,23 @@ interface PromoRow {
   value: number;
 }
 
+function applyStockAvailability(
+  menu: ApiSchemas["MenuResponse"],
+): ApiSchemas["MenuResponse"] {
+  return {
+    ...menu,
+    products: menu.products.map((p) => ({
+      ...p,
+      available:
+        p.available && getMissingIngredientsForProduct(p.id).length === 0,
+    })),
+    generated_at: new Date().toISOString(),
+  };
+}
+
 export async function getV1Menu(): Promise<ApiSchemas["MenuResponse"]> {
   if (!process.env.DATABASE_URL) {
-    return { ...SEED_MENU, generated_at: new Date().toISOString() };
+    return applyStockAvailability(SEED_MENU);
   }
 
   try {
@@ -69,7 +84,7 @@ export async function getV1Menu(): Promise<ApiSchemas["MenuResponse"]> {
     ]);
 
     if (prods.rows.length === 0) {
-      return { ...SEED_MENU, generated_at: new Date().toISOString() };
+      return applyStockAvailability(SEED_MENU);
     }
 
     const itemsByGroup = new Map<string, ApiSchemas["OptionItem"][]>();
@@ -91,7 +106,7 @@ export async function getV1Menu(): Promise<ApiSchemas["MenuResponse"]> {
       groupsByProduct.set(link.product_id, list);
     }
 
-    return {
+    return applyStockAvailability({
       categories: cats.rows,
       option_groups: groups.rows.map((g) => ({
         id: g.id,
@@ -110,10 +125,9 @@ export async function getV1Menu(): Promise<ApiSchemas["MenuResponse"]> {
         available: p.is_available,
         option_group_ids: groupsByProduct.get(p.id) ?? [],
       })),
-      generated_at: new Date().toISOString(),
-    };
+    });
   } catch {
-    return { ...SEED_MENU, generated_at: new Date().toISOString() };
+    return applyStockAvailability(SEED_MENU);
   }
 }
 
