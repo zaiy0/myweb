@@ -1,7 +1,6 @@
 # Kopi Sela
 
-Web app pemesanan kopi: pesan dari ponsel, ambil di kasir tanpa antre. Dibuat dengan **Next.js (App Router)**, **Tailwind CSS**, dan **PostgreSQL**. Konsep ada di [konsep.md](./konsep.md), rencana kerja di [issue.md](./issue.md).
-
+Web app pemesanan kopi: pesan dari ponsel, ambil di kasir tanpa antre. Dibuat dengan **Next.js (App Router)**, **Tailwind CSS**, dan **PostgreSQL**. 
 ## Menjalankan
 
 Pastikan PostgreSQL sudah terpasang (lokal atau cloud seperti Neon/Supabase) dan database sudah dibuat.
