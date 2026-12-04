@@ -1,19 +1,22 @@
-import { BENEFITS } from "@/lib/constants";
+const ITEMS = [
+  { icon: "#cup", title: "Pesan online", desc: "Lihat menu dan pesan dari ponsel." },
+  { icon: "#i-bolt", title: "Tanpa antre", desc: "Ambil saat statusnya siap." },
+  { icon: "#i-set", title: "Sesuai seleramu", desc: "Atur suhu, gula, dan topping." },
+  { icon: "#i-qr", title: "Bayar QRIS", desc: "Cepat lewat e-wallet favoritmu." },
+];
 
 export function Benefits() {
   return (
-    <section className="mx-auto max-w-5xl px-4 py-8">
-      <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {BENEFITS.map((benefit) => (
-          <li key={benefit.title} className="rounded-2xl bg-white p-4 shadow-sm">
-            <span aria-hidden className="text-2xl">
-              {benefit.icon}
-            </span>
-            <h3 className="mt-2 font-bold">{benefit.title}</h3>
-            <p className="text-sm text-coffee-700">{benefit.text}</p>
-          </li>
-        ))}
-      </ul>
+    <section className="kk-feat" aria-label="Keunggulan">
+      {ITEMS.map((item) => (
+        <div key={item.title}>
+          <svg aria-hidden="true">
+            <use href={item.icon} />
+          </svg>
+          <b>{item.title}</b>
+          <span>{item.desc}</span>
+        </div>
+      ))}
     </section>
   );
 }

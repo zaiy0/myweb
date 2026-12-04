@@ -1,0 +1,301 @@
+"use client";
+
+import type { ApiSchemas } from "@/types/api";
+import {
+  createContext,
+  ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+
+export interface CartItem {
+  key: string;
+  productId: string;
+  productName: string;
+  unitPrice: number;
+  qty: number;
+  optionItemIds: string[];
+  optionLabels: string[];
+  note: string;
+}
+
+export interface TrackedOrder {
+  order_no: string;
+  tracking_token: string;
+  step: number;
+  status: ApiSchemas["OrderStatus"];
+  total: number;
+  order_type: ApiSchemas["OrderType"];
+  table_no?: string;
+  payment_method: ApiSchemas["PaymentMethod"];
+  when: string;
+  items: {
+    qty: number;
+    product_name: string;
+    options: string[];
+  }[];
+}
+
+export type CartView = "closed" | "list" | "checkout" | "orders";
+
+interface StoreContextValue {
+  cart: CartItem[];
+  cartCount: number;
+  subtotal: number;
+  promoCode: string;
+  promoDiscount: number;
+  promoMessage: string;
+  total: number;
+  orders: TrackedOrder[];
+  activeOrdersCount: number;
+  activeProduct: ApiSchemas["Product"] | null;
+  cartView: CartView;
+  openProduct: (product: ApiSchemas["Product"]) => void;
+  closeProduct: () => void;
+  openCart: (view?: Exclude<CartView, "closed">) => void;
+  closeCart: () => void;
+  setCartView: (view: CartView) => void;
+  addToCart: (item: Omit<CartItem, "key">) => void;
+  updateQty: (key: string, delta: number) => void;
+  removeItem: (key: string) => void;
+  applyPromo: (code: string) => Promise<void>;
+  addOrder: (order: TrackedOrder) => void;
+  advanceOrderDemo: (orderNo: string) => void;
+  clearCartAndPromo: () => void;
+  toggleTheme: () => void;
+}
+
+const CART_KEY = "kopi-kami-cart-v1";
+const ORDERS_KEY = "kopi-kami-orders-v1";
+const StoreContext = createContext<StoreContextValue | null>(null);
+
+export function StoreProvider({ children }: { children: ReactNode }) {
+  const [cart, setCart] = useState<CartItem[]>([]);
+  const [orders, setOrders] = useState<TrackedOrder[]>([]);
+  const [promoCode, setPromoCode] = useState("");
+  const [promoDiscount, setPromoDiscount] = useState(0);
+  const [promoMessage, setPromoMessage] = useState("Contoh demo: SELA10");
+  const [activeProduct, setActiveProduct] = useState<ApiSchemas["Product"] | null>(null);
+  const [cartView, setCartView] = useState<CartView>("closed");
+  const [hydrated, setHydrated] = useState(false);
+
+  useEffect(() => {
+    try {
+      const savedCart = localStorage.getItem(CART_KEY);
+      if (savedCart) setCart(JSON.parse(savedCart) as CartItem[]);
+      const savedOrders = localStorage.getItem(ORDERS_KEY);
+      if (savedOrders) setOrders(JSON.parse(savedOrders) as TrackedOrder[]);
+    } catch {
+      // ignore corrupted storage
+    }
+    setHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    localStorage.setItem(CART_KEY, JSON.stringify(cart));
+  }, [cart, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    localStorage.setItem(ORDERS_KEY, JSON.stringify(orders));
+  }, [orders, hydrated]);
+
+  // Sinkronisasi status pesanan aktif dari backend /api/v1/orders/{order_no}
+  useEffect(() => {
+    if (cartView !== "orders") return;
+    const active = orders.filter((o) => o.step < 3 && o.tracking_token);
+    if (active.length === 0) return;
+
+    const poll = async () => {
+      for (const order of active) {
+        try {
+          const res = await fetch(`/api/v1/orders/${order.order_no}`, {
+            headers: { "X-Tracking-Token": order.tracking_token },
+            cache: "no-store",
+          });
+          if (!res.ok) continue;
+          const data = (await res.json()) as ApiSchemas["OrderPublicStatus"];
+          setOrders((prev) =>
+            prev.map((o) =>
+              o.order_no === order.order_no
+                ? { ...o, status: data.status, step: Math.max(o.step, data.step) }
+                : o,
+            ),
+          );
+        } catch {
+          // ignore network hiccup
+        }
+      }
+    };
+
+    poll();
+    const timer = setInterval(poll, 5000);
+    return () => clearInterval(timer);
+  }, [cartView, orders.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const subtotal = useMemo(
+    () => cart.reduce((sum, item) => sum + item.unitPrice * item.qty, 0),
+    [cart],
+  );
+
+  // Hitung ulang diskon saat subtotal berubah jika kode promo aktif
+  useEffect(() => {
+    if (!promoCode || subtotal === 0) {
+      if (subtotal === 0) setPromoDiscount(0);
+      return;
+    }
+    fetch("/api/v1/promos/validate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: promoCode, subtotal }),
+    })
+      .then((r) => r.json())
+      .then((data: ApiSchemas["PromoValidateResponse"]) => {
+        if (data.valid) setPromoDiscount(data.discount ?? 0);
+      })
+      .catch(() => {});
+  }, [subtotal, promoCode]);
+
+  const applyPromo = useCallback(
+    async (rawCode: string) => {
+      const code = rawCode.trim().toUpperCase();
+      if (!code) {
+        setPromoCode("");
+        setPromoDiscount(0);
+        setPromoMessage("Contoh demo: SELA10");
+        return;
+      }
+      try {
+        const res = await fetch("/api/v1/promos/validate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code, subtotal }),
+        });
+        const data = (await res.json()) as ApiSchemas["PromoValidateResponse"];
+        if (res.ok && data.valid) {
+          setPromoCode(code);
+          setPromoDiscount(data.discount ?? 0);
+          setPromoMessage(`Kode dipakai: ${code}.`);
+        } else {
+          setPromoCode("");
+          setPromoDiscount(0);
+          setPromoMessage(data.reason ?? "Kode tidak valid.");
+        }
+      } catch {
+        setPromoMessage("Gagal memvalidasi kode promo.");
+      }
+    },
+    [subtotal],
+  );
+
+  const addToCart = useCallback((item: Omit<CartItem, "key">) => {
+    const key = [
+      item.productId,
+      [...item.optionItemIds].sort().join(","),
+      item.note.trim(),
+    ].join("|");
+    setCart((prev) => {
+      const idx = prev.findIndex((i) => i.key === key);
+      if (idx === -1) return [...prev, { ...item, key }];
+      return prev.map((i, k) =>
+        k === idx ? { ...i, qty: Math.min(50, i.qty + item.qty) } : i,
+      );
+    });
+  }, []);
+
+  const updateQty = useCallback((key: string, delta: number) => {
+    setCart((prev) =>
+      prev
+        .map((i) => (i.key === key ? { ...i, qty: Math.min(50, i.qty + delta) } : i))
+        .filter((i) => i.qty > 0),
+    );
+  }, []);
+
+  const removeItem = useCallback((key: string) => {
+    setCart((prev) => prev.filter((i) => i.key !== key));
+  }, []);
+
+  const clearCartAndPromo = useCallback(() => {
+    setCart([]);
+    setPromoCode("");
+    setPromoDiscount(0);
+    setPromoMessage("Contoh demo: SELA10");
+  }, []);
+
+  const addOrder = useCallback((order: TrackedOrder) => {
+    setOrders((prev) => [order, ...prev.slice(0, 19)]);
+  }, []);
+
+  const advanceOrderDemo = useCallback((orderNo: string) => {
+    setOrders((prev) =>
+      prev.map((o) => (o.order_no === orderNo && o.step < 3 ? { ...o, step: o.step + 1 } : o)),
+    );
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    const root = document.documentElement;
+    const isDark = root.dataset.theme
+      ? root.dataset.theme === "dark"
+      : window.matchMedia("(prefers-color-scheme: dark)").matches;
+    root.dataset.theme = isDark ? "light" : "dark";
+  }, []);
+
+  const value = useMemo<StoreContextValue>(
+    () => ({
+      cart,
+      cartCount: cart.reduce((s, i) => s + i.qty, 0),
+      subtotal,
+      promoCode,
+      promoDiscount,
+      promoMessage,
+      total: Math.max(0, subtotal - promoDiscount),
+      orders,
+      activeOrdersCount: orders.filter((o) => o.step < 3).length,
+      activeProduct,
+      cartView,
+      openProduct: (p) => setActiveProduct(p),
+      closeProduct: () => setActiveProduct(null),
+      openCart: (v = "list") => setCartView(v),
+      closeCart: () => setCartView("closed"),
+      setCartView,
+      addToCart,
+      updateQty,
+      removeItem,
+      applyPromo,
+      addOrder,
+      advanceOrderDemo,
+      clearCartAndPromo,
+      toggleTheme,
+    }),
+    [
+      cart,
+      subtotal,
+      promoCode,
+      promoDiscount,
+      promoMessage,
+      orders,
+      activeProduct,
+      cartView,
+      addToCart,
+      updateQty,
+      removeItem,
+      applyPromo,
+      addOrder,
+      advanceOrderDemo,
+      clearCartAndPromo,
+      toggleTheme,
+    ],
+  );
+
+  return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
+}
+
+export function useStore(): StoreContextValue {
+  const ctx = useContext(StoreContext);
+  if (!ctx) throw new Error("useStore harus dipakai di dalam StoreProvider.");
+  return ctx;
+}

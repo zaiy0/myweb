@@ -1,68 +1,117 @@
-import { Pool } from "pg";
+import { Pool, type PoolClient } from "pg";
+import { PRODUCT_VISUALS, SEED_MENU } from "../src/lib/catalogFallback";
 
-const categories = ["Kopi", "Non-Kopi", "Snack"];
+const DEFAULT_PROMOS = [
+  { code: "SELA10", discountType: "PERCENT", value: 10 },
+] as const;
 
-// [kategori, nama, deskripsi, harga, favorit]
-const products: [string, string, string, number, boolean][] = [
-  ["Kopi", "Kopi Susu Sela", "Espresso, susu segar, dan gula aren.", 22000, true],
-  ["Kopi", "Americano", "Espresso dengan air, segar dan bersih.", 18000, false],
-  ["Kopi", "Cappuccino", "Espresso, susu, dan foam tebal.", 24000, false],
-  ["Kopi", "Caramel Latte", "Latte lembut dengan sirup karamel.", 26000, true],
-  ["Non-Kopi", "Matcha Latte", "Matcha pekat dengan susu.", 25000, true],
-  ["Non-Kopi", "Cokelat Dingin", "Cokelat pekat yang menyegarkan.", 23000, false],
-  ["Non-Kopi", "Teh Lemon", "Teh segar dengan perasan lemon.", 16000, false],
-  ["Snack", "Roti Bakar Cokelat", "Roti bakar renyah dengan selai cokelat.", 15000, false],
-  ["Snack", "Croissant", "Croissant mentega, hangat dari oven.", 20000, false],
-];
-
-// [tipe, nama, harga tambahan]
-const options: [string, string, number][] = [
-  ["TEMPERATURE", "Dingin", 0],
-  ["TEMPERATURE", "Panas", 0],
-  ["SUGAR", "Tanpa gula", 0],
-  ["SUGAR", "Sedikit", 0],
-  ["SUGAR", "Normal", 0],
-  ["TOPPING", "Boba", 5000],
-  ["TOPPING", "Extra shot", 6000],
-  ["TOPPING", "Whipped cream", 4000],
-];
-
-async function seed() {
-  const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-
-  for (const [index, name] of categories.entries()) {
-    await pool.query(
-      "INSERT INTO categories (name, sort_order) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING",
-      [name, index],
-    );
-  }
-
-  for (const [category, name, description, price, featured] of products) {
-    await pool.query(
-      `INSERT INTO products (category_id, name, description, base_price, is_featured)
-       SELECT id, $2, $3, $4, $5 FROM categories WHERE name = $1
+async function seedCategories(client: PoolClient): Promise<void> {
+  for (const category of SEED_MENU.categories) {
+    await client.query(
+      `INSERT INTO categories (id, name, sort_order)
+       VALUES ($1, $2, $3)
        ON CONFLICT (name) DO NOTHING`,
-      [category, name, description, price, featured],
+      [category.id, category.name, category.sort_order ?? 0],
     );
   }
+}
 
-  for (const [type, name, extraPrice] of options) {
-    await pool.query(
-      "INSERT INTO options (type, name, extra_price) VALUES ($1, $2, $3) ON CONFLICT (type, name) DO NOTHING",
-      [type, name, extraPrice],
+async function seedOptionGroups(client: PoolClient): Promise<void> {
+  for (const [groupIndex, group] of SEED_MENU.option_groups.entries()) {
+    await client.query(
+      `INSERT INTO option_groups (id, name, type, is_required, sort_order)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (name) DO NOTHING`,
+      [group.id, group.name, group.type, group.is_required ?? false, groupIndex],
+    );
+
+    for (const [itemIndex, item] of (group.items ?? []).entries()) {
+      await client.query(
+        `INSERT INTO option_items (id, group_id, label, price_delta, is_default, sort_order)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (group_id, label) DO NOTHING`,
+        [
+          item.id,
+          group.id,
+          item.label,
+          item.price_delta ?? 0,
+          item.is_default ?? false,
+          itemIndex,
+        ],
+      );
+    }
+  }
+}
+
+async function seedProducts(client: PoolClient): Promise<void> {
+  for (const product of SEED_MENU.products) {
+    const isFeatured = Boolean(PRODUCT_VISUALS[product.name]?.isFeatured);
+
+    await client.query(
+      `INSERT INTO products
+         (id, category_id, name, description, base_price, is_featured, is_available)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       ON CONFLICT (name) DO NOTHING`,
+      [
+        product.id,
+        product.category_id,
+        product.name,
+        product.description ?? "",
+        product.base_price,
+        isFeatured,
+        product.available,
+      ],
+    );
+
+    for (const groupId of product.option_group_ids ?? []) {
+      await client.query(
+        `INSERT INTO product_option_groups (product_id, group_id)
+         VALUES ($1, $2)
+         ON CONFLICT DO NOTHING`,
+        [product.id, groupId],
+      );
+    }
+  }
+}
+
+async function seedPromos(client: PoolClient): Promise<void> {
+  for (const promo of DEFAULT_PROMOS) {
+    await client.query(
+      `INSERT INTO promos (code, discount_type, value, is_active)
+       VALUES ($1, $2, $3, TRUE)
+       ON CONFLICT (code) DO NOTHING`,
+      [promo.code, promo.discountType, promo.value],
     );
   }
+}
 
-  await pool.query(
-    `INSERT INTO promos (code, discount_type, value) VALUES ('SELA10', 'PERCENT', 10)
-     ON CONFLICT (code) DO NOTHING`,
-  );
+async function seed(): Promise<void> {
+  const connectionString = process.env.DATABASE_URL;
+  if (!connectionString) {
+    throw new Error("DATABASE_URL belum diatur di .env");
+  }
 
-  await pool.end();
-  console.log("Seed selesai.");
+  const pool = new Pool({ connectionString });
+  const client = await pool.connect();
+
+  try {
+    await client.query("BEGIN");
+    await seedCategories(client);
+    await seedOptionGroups(client);
+    await seedProducts(client);
+    await seedPromos(client);
+    await client.query("COMMIT");
+    console.log("Seed Kopi Kami selesai.");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+    await pool.end();
+  }
 }
 
 seed().catch((error) => {
-  console.error(error);
+  console.error("Seed gagal:", error);
   process.exit(1);
 });

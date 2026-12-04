@@ -1,7 +1,7 @@
 import type { OrderStatus } from "@/types";
 
 export const STORE_INFO = {
-  name: "Kopi Sela",
+  name: "Kopi Kami",
   address: "Jl. Contoh No. 1, Jakarta",
   hoursLabel: "Setiap hari, 08.00–21.00",
   whatsapp: "0812-0000-0000",
