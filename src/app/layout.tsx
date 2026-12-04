@@ -1,8 +1,4 @@
-import { CartDialog } from "@/components/features/cart/CartDialog";
-import { BottomNav } from "@/components/features/layout/BottomNav";
-import { Footer } from "@/components/features/layout/Footer";
-import { Header } from "@/components/features/layout/Header";
-import { StoreProvider } from "@/components/features/store/StoreProvider";
+import { AppShell } from "@/components/features/layout/AppShell";
 import { IconSprite } from "@/components/ui/Icons";
 import type { Metadata, Viewport } from "next";
 import { Bricolage_Grotesque, DM_Sans } from "next/font/google";
@@ -42,13 +38,7 @@ export default function RootLayout({
       <body>
         <div className="kk-bg" />
         <IconSprite />
-        <StoreProvider>
-          <Header />
-          <main className="kk-wrap kk-main">{children}</main>
-          <Footer />
-          <BottomNav />
-          <CartDialog />
-        </StoreProvider>
+        <AppShell>{children}</AppShell>
       </body>
     </html>
   );

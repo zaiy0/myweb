@@ -1,6 +1,11 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { ApiException } from "@/lib/apiResponse";
 import { db } from "@/lib/db";
+import {
+  getSharedStore,
+  type UnifiedOrder,
+  type UnifiedOrderLine,
+} from "@/services/posStore";
 import { getV1Menu, validateV1Promo } from "@/services/v1MenuService";
 import type { ApiOrderStatus, ApiSchemas } from "@/types/api";
 import { z } from "zod";
@@ -11,7 +16,10 @@ export const v1OrderCreateSchema = z
     customer_phone: z
       .string()
       .trim()
-      .regex(/^[0-9+]{8,16}$/, "Nomor WhatsApp harus 8–16 digit, hanya angka atau +."),
+      .regex(
+        /^[0-9+]{8,16}$/,
+        "Nomor WhatsApp harus 8–16 digit, hanya angka atau +.",
+      ),
     order_type: z.enum(["pickup", "dine_in"]),
     table_no: z.string().trim().max(6).optional(),
     pickup_time: z.string().nullable().optional(),
@@ -42,23 +50,6 @@ export const v1OrderCreateSchema = z
 
 export type V1OrderCreateInput = z.infer<typeof v1OrderCreateSchema>;
 
-interface StoredMemoryOrder {
-  order_no: string;
-  tracking_token: string;
-  customer_phone: string;
-  status: ApiOrderStatus;
-  subtotal: number;
-  discount: number;
-  total: number;
-  items: ApiSchemas["OrderLine"][];
-  payment: ApiSchemas["PaymentInfo"];
-  created_at: string;
-  updated_at: string;
-}
-
-const memoryOrders = new Map<string, StoredMemoryOrder>();
-let memorySeq = 0;
-
 export function statusToStep(status: ApiOrderStatus): number {
   switch (status) {
     case "pending_payment":
@@ -76,7 +67,7 @@ export function statusToStep(status: ApiOrderStatus): number {
   }
 }
 
-function formatOrderNo(seq: number): string {
+export function formatOrderNo(seq: number): string {
   const now = new Date();
   const pad = (n: number) => String(n).padStart(2, "0");
   const yy = pad(now.getFullYear() % 100);
@@ -85,10 +76,9 @@ function formatOrderNo(seq: number): string {
   return `KP-${yy}${mm}${dd}-${String(seq).padStart(4, "0")}`;
 }
 
-export async function createV1Order(
-  input: V1OrderCreateInput,
-  idempotencyKey?: string | null,
-): Promise<ApiSchemas["OrderCreated"]> {
+export async function priceOrderItems(
+  items: V1OrderCreateInput["items"],
+): Promise<UnifiedOrderLine[]> {
   const menu = await getV1Menu();
   const productMap = new Map(menu.products.map((p) => [p.id, p]));
   const groupMap = new Map(menu.option_groups.map((g) => [g.id, g]));
@@ -96,13 +86,14 @@ export async function createV1Order(
     string,
     { group: ApiSchemas["OptionGroup"]; item: ApiSchemas["OptionItem"] }
   >();
+
   for (const group of menu.option_groups) {
     for (const item of group.items ?? []) {
       if (item.id) optionItemMap.set(item.id, { group, item });
     }
   }
 
-  const lines: ApiSchemas["OrderLine"][] = input.items.map((itemInput) => {
+  return items.map((itemInput) => {
     const product = productMap.get(itemInput.product_id);
     if (!product) {
       throw new ApiException("not_found", "Menu tidak ditemukan.", 404);
@@ -116,7 +107,7 @@ export async function createV1Order(
     }
 
     const allowedGroupIds = new Set(product.option_group_ids ?? []);
-    const selectedOptions: NonNullable<ApiSchemas["OrderLine"]["options"]> = [];
+    const selectedOptions: UnifiedOrderLine["options"] = [];
     const chosenGroups = new Set<string>();
     let extraPrice = 0;
 
@@ -164,8 +155,14 @@ export async function createV1Order(
       line_total: unitPrice * itemInput.qty,
     };
   });
+}
 
-  const subtotal = lines.reduce((sum, line) => sum + (line.line_total ?? 0), 0);
+export async function createV1Order(
+  input: V1OrderCreateInput,
+  idempotencyKey?: string | null,
+): Promise<ApiSchemas["OrderCreated"]> {
+  const lines = await priceOrderItems(input.items);
+  const subtotal = lines.reduce((sum, line) => sum + line.line_total, 0);
   let discount = 0;
   let promoCode: string | null = null;
 
@@ -203,7 +200,12 @@ export async function createV1Order(
         instruction: "QRIS prototipe dianggap lunas.",
       };
 
-  // Simpan ke PostgreSQL jika tersedia; fallback ke memory store bila DB belum menyala.
+  const store = getSharedStore();
+  store.seq += 1;
+  let orderNo = formatOrderNo(store.seq);
+  let orderId: string = randomUUID();
+
+  // Persist ke PostgreSQL bila tersedia
   if (process.env.DATABASE_URL) {
     try {
       const client = await db.connect();
@@ -212,14 +214,14 @@ export async function createV1Order(
         const countRes = await client.query<{ cnt: string }>(
           "SELECT COUNT(*)::text AS cnt FROM orders WHERE created_at::date = CURRENT_DATE",
         );
-        const orderNo = formatOrderNo(Number(countRes.rows[0]?.cnt ?? 0) + 1);
-        const inserted = await client.query<{ id: string; created_at: Date }>(
+        orderNo = formatOrderNo(Number(countRes.rows[0]?.cnt ?? 0) + 1);
+        const inserted = await client.query<{ id: string }>(
           `INSERT INTO orders
             (order_no, tracking_token, idempotency_key, customer_name, customer_phone,
              order_type, table_no, pickup_time, note, payment_method, payment_status,
              status, promo_code, subtotal, discount, total)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
-           RETURNING id, created_at`,
+           RETURNING id`,
           [
             orderNo,
             trackingToken,
@@ -239,7 +241,7 @@ export async function createV1Order(
             total,
           ],
         );
-        const orderId = inserted.rows[0].id;
+        orderId = inserted.rows[0].id;
         for (const line of lines) {
           await client.query(
             `INSERT INTO order_items
@@ -252,23 +254,12 @@ export async function createV1Order(
               line.qty,
               line.unit_price,
               line.line_total,
-              JSON.stringify(line.options ?? []),
-              line.note ?? "",
+              JSON.stringify(line.options),
+              line.note,
             ],
           );
         }
         await client.query("COMMIT");
-        return {
-          order_no: orderNo,
-          status,
-          subtotal,
-          discount,
-          total,
-          items: lines,
-          payment,
-          tracking_token: trackingToken,
-          created_at: inserted.rows[0].created_at.toISOString(),
-        };
       } catch (err) {
         await client.query("ROLLBACK");
         throw err;
@@ -277,26 +268,33 @@ export async function createV1Order(
       }
     } catch (err) {
       if (err instanceof ApiException) throw err;
-      // DB belum siap / tidak berjalan → fallback ke memory agar demo tetap berjalan
     }
   }
 
-  memorySeq += 1;
-  const orderNo = formatOrderNo(memorySeq);
-  const record: StoredMemoryOrder = {
+  // Simpan juga ke shared store agar langsung muncul di papan POS (/pos)
+  const unified: UnifiedOrder = {
+    id: orderId,
     order_no: orderNo,
     tracking_token: trackingToken,
+    source: "web",
+    customer_name: input.customer_name,
     customer_phone: input.customer_phone,
+    order_type: input.order_type,
+    table_no: input.order_type === "dine_in" ? input.table_no : undefined,
+    pickup_time: input.pickup_time ?? null,
+    note: input.note ?? "",
     status,
+    payment_method: input.payment_method,
+    payment_status: paymentStatus,
     subtotal,
     discount,
     total,
     items: lines,
-    payment,
     created_at: nowIso,
+    paid_at: isCash ? null : nowIso,
     updated_at: nowIso,
   };
-  memoryOrders.set(orderNo, record);
+  store.orders.unshift(unified);
 
   return {
     order_no: orderNo,
@@ -321,6 +319,24 @@ export async function getV1OrderStatus(
       "Wajib menyertakan X-Tracking-Token atau query phone.",
       401,
     );
+  }
+
+  // Cek shared store terlebih dahulu (selalu sinkron dengan aksi POS)
+  const mem = getSharedStore().orders.find((o) => o.order_no === orderNo);
+  if (mem) {
+    const validToken = auth.token && auth.token === mem.tracking_token;
+    const validPhone = auth.phone && auth.phone === mem.customer_phone;
+    if (!validToken && !validPhone) {
+      throw new ApiException("not_found", "Pesanan tidak ditemukan.", 404);
+    }
+    return {
+      order_no: mem.order_no,
+      status: mem.status,
+      step: statusToStep(mem.status),
+      total: mem.total,
+      items: mem.items,
+      updated_at: mem.updated_at,
+    };
   }
 
   if (process.env.DATABASE_URL) {
@@ -367,21 +383,5 @@ export async function getV1OrderStatus(
     }
   }
 
-  const mem = memoryOrders.get(orderNo);
-  if (!mem) {
-    throw new ApiException("not_found", "Pesanan tidak ditemukan.", 404);
-  }
-  const validToken = auth.token && auth.token === mem.tracking_token;
-  const validPhone = auth.phone && auth.phone === mem.customer_phone;
-  if (!validToken && !validPhone) {
-    throw new ApiException("not_found", "Pesanan tidak ditemukan.", 404);
-  }
-  return {
-    order_no: mem.order_no,
-    status: mem.status,
-    step: statusToStep(mem.status),
-    total: mem.total,
-    items: mem.items,
-    updated_at: mem.updated_at,
-  };
+  throw new ApiException("not_found", "Pesanan tidak ditemukan.", 404);
 }

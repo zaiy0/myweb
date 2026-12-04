@@ -41,7 +41,6 @@ export function CartDialog() {
     removeItem,
     applyPromo,
     addOrder,
-    advanceOrderDemo,
     clearCartAndPromo,
   } = useStore();
 
@@ -661,27 +660,43 @@ export function CartDialog() {
                   <p className="kk-sub">Belum ada pesanan.</p>
                 ) : (
                   orders.map((order) => {
-                    const isReady = order.step > 2;
+                    const isCancelled = order.status === "cancelled";
+                    const isReady = !isCancelled && order.step > 2;
                     return (
                       <div key={order.order_no} className="kk-oc">
                         <div className="kk-row" style={{ margin: 0 }}>
                           <b>{order.order_no}</b>
-                          <span className={`kk-bd ${isReady ? "ok" : "wait"}`}>
-                            {isReady ? "Siap diambil" : "Belum siap"}
+                          <span
+                            className={`kk-bd ${isCancelled ? "wait" : isReady ? "ok" : "wait"}`}
+                            style={
+                              isCancelled
+                                ? { background: "#F8C9C4", color: "#5b1410" }
+                                : undefined
+                            }
+                          >
+                            {isCancelled
+                              ? "Dibatalkan"
+                              : isReady
+                                ? "Siap diambil"
+                                : "Belum siap"}
                           </span>
                         </div>
 
-                        <div className="kk-stp">
-                          {STEPS.map((label, k) => (
-                            <div key={label} className={k <= order.step ? "on" : ""}>
-                              <i>{k <= order.step ? "✓" : ""}</i>
-                              {label}
-                            </div>
-                          ))}
-                        </div>
+                        {!isCancelled && (
+                          <div className="kk-stp">
+                            {STEPS.map((label, k) => (
+                              <div key={label} className={k <= order.step ? "on" : ""}>
+                                <i>{k <= order.step ? "✓" : ""}</i>
+                                {label}
+                              </div>
+                            ))}
+                          </div>
+                        )}
 
-                        <p className="kk-sub" style={{ marginBottom: "12px" }}>
-                          {STEP_NOTES[order.step]}
+                        <p className="kk-sub" style={{ marginBottom: "12px", marginTop: isCancelled ? "10px" : 0 }}>
+                          {isCancelled
+                            ? "Pesanan ini dibatalkan oleh kasir."
+                            : STEP_NOTES[order.step]}
                         </p>
 
                         <ul
@@ -720,26 +735,16 @@ export function CartDialog() {
                           <span className="kk-price">{fmtRp(order.total)}</span>
                         </div>
 
-                        {!isReady && (
-                          <>
-                            <button
-                              className="kk-ib"
-                              style={{ marginTop: "14px" }}
-                              type="button"
-                              onClick={() => advanceOrderDemo(order.order_no)}
-                            >
-                              Demo: lanjutkan status
-                            </button>
-                            <p
-                              style={{
-                                color: "var(--mu)",
-                                fontSize: "14px",
-                                margin: "10px 0 0",
-                              }}
-                            >
-                              Tombol demo menggantikan aksi kasir dan barista.
-                            </p>
-                          </>
+                        {!isReady && !isCancelled && (
+                          <p
+                            style={{
+                              color: "var(--mu)",
+                              fontSize: "13px",
+                              margin: "12px 0 0",
+                            }}
+                          >
+                            Status diperbarui otomatis saat kasir &amp; barista memproses pesananmu.
+                          </p>
                         )}
                       </div>
                     );

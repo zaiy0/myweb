@@ -106,8 +106,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   // Sinkronisasi status pesanan aktif dari backend /api/v1/orders/{order_no}
   useEffect(() => {
-    if (cartView !== "orders") return;
-    const active = orders.filter((o) => o.step < 3 && o.tracking_token);
+    const active = orders.filter(
+      (o) => o.step < 3 && o.status !== "cancelled" && o.tracking_token,
+    );
     if (active.length === 0) return;
 
     const poll = async () => {
@@ -122,7 +123,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           setOrders((prev) =>
             prev.map((o) =>
               o.order_no === order.order_no
-                ? { ...o, status: data.status, step: Math.max(o.step, data.step) }
+                ? { ...o, status: data.status, step: data.step }
                 : o,
             ),
           );
@@ -133,7 +134,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
 
     poll();
-    const timer = setInterval(poll, 5000);
+    const timer = setInterval(poll, 3000);
     return () => clearInterval(timer);
   }, [cartView, orders.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
