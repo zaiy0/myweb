@@ -1,5 +1,6 @@
-import { handleV1Error } from "@/lib/apiResponse";
+import { apiErrorResponse, handleV1Error } from "@/lib/apiResponse";
 import {
+  isGoogleOAuthConfigured,
   ROLE_PERMISSIONS,
   setPosSession,
   type PosRole,
@@ -18,8 +19,19 @@ const DEFAULTS: Record<PosRole, { name: string; email: string }> = {
   barista: { name: "Dimas (Barista)", email: "dimas.barista@kopikami.local" },
 };
 
-/** Fallback login demo lokal bila GOOGLE_CLIENT_ID belum dikonfigurasi di .env. */
+/**
+ * Fallback login demo lokal.
+ * Diblokir total di production atau ketika Google OAuth sudah dikonfigurasi.
+ */
 export async function POST(request: Request) {
+  if (process.env.NODE_ENV === "production" || isGoogleOAuthConfigured()) {
+    return apiErrorResponse(
+      "forbidden",
+      "Login demo dinonaktifkan. Gunakan Google OAuth.",
+      403,
+    );
+  }
+
   try {
     const body = demoSchema.parse(await request.json());
     const preset = DEFAULTS[body.role];

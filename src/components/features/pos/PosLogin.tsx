@@ -15,6 +15,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   token_exchange_failed: "Gagal menukar token Google. Cek Client ID & Secret.",
   userinfo_failed: "Gagal membaca profil Google.",
   google_not_configured: "GOOGLE_CLIENT_ID belum diatur di .env.",
+  email_not_authorized: "Email Google kamu tidak terdaftar sebagai staf POS.",
   oauth_error: "Terjadi kendala saat menghubungkan ke Google.",
 };
 

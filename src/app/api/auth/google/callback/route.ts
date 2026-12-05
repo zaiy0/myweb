@@ -66,6 +66,11 @@ export async function GET(request: Request) {
     }
 
     const role = resolveRoleForEmail(profile.email, requestedRole);
+    if (!role) {
+      return NextResponse.redirect(
+        new URL("/pos?error=email_not_authorized", url.origin),
+      );
+    }
     await setPosSession({
       employee_id: profile.sub ?? profile.email,
       full_name: profile.name ?? profile.email.split("@")[0],

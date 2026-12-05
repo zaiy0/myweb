@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { ApiException } from "@/lib/apiResponse";
 import { db } from "@/lib/db";
+import { safeCompare } from "@/lib/googleAuth";
 import {
   getSharedStore,
   type UnifiedOrder,
@@ -161,6 +162,13 @@ export async function createV1Order(
   input: V1OrderCreateInput,
   idempotencyKey?: string | null,
 ): Promise<ApiSchemas["OrderCreated"]> {
+  const store = getSharedStore();
+  const normalizedKey = idempotencyKey?.trim().slice(0, 80) || null;
+  if (normalizedKey) {
+    const cached = store.idempotency.get(normalizedKey);
+    if (cached) return cached;
+  }
+
   const lines = await priceOrderItems(input.items);
   const subtotal = lines.reduce((sum, line) => sum + line.line_total, 0);
   let discount = 0;
@@ -200,7 +208,6 @@ export async function createV1Order(
         instruction: "QRIS prototipe dianggap lunas.",
       };
 
-  const store = getSharedStore();
   store.seq += 1;
   let orderNo = formatOrderNo(store.seq);
   let orderId: string = randomUUID();
@@ -296,7 +303,7 @@ export async function createV1Order(
   };
   store.orders.unshift(unified);
 
-  return {
+  const result: ApiSchemas["OrderCreated"] = {
     order_no: orderNo,
     status,
     subtotal,
@@ -307,6 +314,11 @@ export async function createV1Order(
     tracking_token: trackingToken,
     created_at: nowIso,
   };
+
+  if (normalizedKey) {
+    store.idempotency.set(normalizedKey, result);
+  }
+  return result;
 }
 
 export async function getV1OrderStatus(
@@ -324,8 +336,10 @@ export async function getV1OrderStatus(
   // Cek shared store terlebih dahulu (selalu sinkron dengan aksi POS)
   const mem = getSharedStore().orders.find((o) => o.order_no === orderNo);
   if (mem) {
-    const validToken = auth.token && auth.token === mem.tracking_token;
-    const validPhone = auth.phone && auth.phone === mem.customer_phone;
+    const validToken = Boolean(
+      auth.token && safeCompare(auth.token, mem.tracking_token),
+    );
+    const validPhone = Boolean(auth.phone && auth.phone === mem.customer_phone);
     if (!validToken && !validPhone) {
       throw new ApiException("not_found", "Pesanan tidak ditemukan.", 404);
     }

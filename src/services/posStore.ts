@@ -120,6 +120,7 @@ interface SharedRuntimeStore {
   ingredients: IngredientRecord[];
   stockLogs: StockLogRecord[];
   orders: UnifiedOrder[];
+  idempotency: Map<string, ApiSchemas["OrderCreated"]>;
   seq: number;
 }
 
@@ -133,10 +134,21 @@ export function getSharedStore(): SharedRuntimeStore {
       ingredients: createInitialIngredients(),
       stockLogs: [],
       orders: [],
+      idempotency: new Map(),
       seq: 0,
     };
   }
   return globalForStore.__kopiKamiStore;
+}
+
+export function resetSharedStoreForTest(): void {
+  globalForStore.__kopiKamiStore = {
+    ingredients: createInitialIngredients(),
+    stockLogs: [],
+    orders: [],
+    idempotency: new Map(),
+    seq: 0,
+  };
 }
 
 export function getIngredientStatus(ing: IngredientRecord): StockStatus {

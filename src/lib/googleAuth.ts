@@ -12,10 +12,12 @@ export interface PosSession {
   role: PosRole;
   permissions: string[];
   logged_in_at: string;
+  exp: number;
 }
 
 const SESSION_COOKIE = "kopi_kami_pos_session";
 const STATE_COOKIE = "kopi_kami_oauth_state";
+const SESSION_TTL_SECONDS = 60 * 60 * 12;
 
 export const ROLE_PERMISSIONS: Record<PosRole, string[]> = {
   kasir: [
@@ -36,17 +38,26 @@ export const ROLE_PERMISSIONS: Record<PosRole, string[]> = {
 };
 
 function getSessionSecret(): string {
-  return (
-    process.env.AUTH_SECRET ??
-    process.env.GOOGLE_CLIENT_SECRET ??
-    "kopi-kami-dev-secret-change-in-prod"
-  );
+  const secret = process.env.AUTH_SECRET ?? process.env.GOOGLE_CLIENT_SECRET;
+  if (process.env.NODE_ENV === "production") {
+    if (!secret || secret.length < 32) {
+      throw new Error("AUTH_SECRET wajib diisi minimal 32 karakter di production.");
+    }
+    return secret;
+  }
+  return secret || "kopi-kami-dev-secret-local-only";
 }
 
 function sign(payload: string): string {
   return createHmac("sha256", getSessionSecret())
     .update(payload)
     .digest("base64url");
+}
+
+export function safeCompare(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  return bufA.length === bufB.length && timingSafeEqual(bufA, bufB);
 }
 
 function encodeSession(session: PosSession): string {
@@ -59,14 +70,15 @@ function encodeSession(session: PosSession): string {
 function decodeSession(token: string): PosSession | null {
   const [payload, signature] = token.split(".");
   if (!payload || !signature) return null;
-  const expected = sign(payload);
-  const a = Buffer.from(signature);
-  const b = Buffer.from(expected);
-  if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+  if (!safeCompare(signature, sign(payload))) return null;
   try {
-    return JSON.parse(
+    const parsed = JSON.parse(
       Buffer.from(payload, "base64url").toString("utf8"),
     ) as PosSession;
+    if (typeof parsed.exp !== "number" || parsed.exp <= Date.now()) {
+      return null;
+    }
+    return parsed;
   } catch {
     return null;
   }
@@ -78,10 +90,14 @@ export function isGoogleOAuthConfigured(): boolean {
   );
 }
 
+/**
+ * Menentukan peran berdasarkan whitelist email.
+ * Jika whitelist diatur (atau di production), email yang tidak terdaftar ditolak (null).
+ */
 export function resolveRoleForEmail(
   email: string,
   requestedRole: PosRole,
-): PosRole {
+): PosRole | null {
   const normalized = email.trim().toLowerCase();
   const kasirList = (process.env.POS_KASIR_EMAILS ?? "")
     .split(",")
@@ -94,6 +110,11 @@ export function resolveRoleForEmail(
 
   if (kasirList.includes(normalized)) return "kasir";
   if (baristaList.includes(normalized)) return "barista";
+
+  const hasWhitelist = kasirList.length > 0 || baristaList.length > 0;
+  if (hasWhitelist || process.env.NODE_ENV === "production") {
+    return null;
+  }
   return requestedRole;
 }
 
@@ -102,6 +123,7 @@ export async function createOAuthState(role: PosRole): Promise<string> {
   const value = `${nonce}:${role}`;
   (await cookies()).set(STATE_COOKIE, value, {
     httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
     path: "/",
     maxAge: 60 * 10,
@@ -115,17 +137,26 @@ export async function consumeOAuthState(
   const store = await cookies();
   const saved = store.get(STATE_COOKIE)?.value;
   store.delete(STATE_COOKIE);
-  if (!saved || !returnedState || saved !== returnedState) return null;
+  if (!saved || !returnedState || !safeCompare(saved, returnedState)) {
+    return null;
+  }
   const role = saved.split(":")[1];
   return role === "barista" ? "barista" : "kasir";
 }
 
-export async function setPosSession(session: PosSession): Promise<void> {
-  (await cookies()).set(SESSION_COOKIE, encodeSession(session), {
+export async function setPosSession(
+  session: Omit<PosSession, "exp">,
+): Promise<void> {
+  const withExp: PosSession = {
+    ...session,
+    exp: Date.now() + SESSION_TTL_SECONDS * 1000,
+  };
+  (await cookies()).set(SESSION_COOKIE, encodeSession(withExp), {
     httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
     path: "/",
-    maxAge: 60 * 60 * 12,
+    maxAge: SESSION_TTL_SECONDS,
   });
 }
 

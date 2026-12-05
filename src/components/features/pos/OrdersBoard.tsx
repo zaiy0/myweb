@@ -7,7 +7,7 @@ import {
   formatHM,
   type StaffOrderView,
 } from "@/components/features/pos/types";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 interface OrdersBoardProps {
   role: PosRole;
@@ -53,6 +53,13 @@ export function OrdersBoard({
   const isKasir = role === "kasir";
   const [payFilter, setPayFilter] = useState<"all" | "unpaid" | "paid">("all");
   const [search, setSearch] = useState("");
+  const [, setTick] = useState(0);
+
+  // Perbarui tampilan durasi pesanan & indikator terlambat tiap 30 detik
+  useEffect(() => {
+    const timer = setInterval(() => setTick((t) => t + 1), 30_000);
+    return () => clearInterval(timer);
+  }, []);
 
   const liveOrders = useMemo(
     () => orders.filter((o) => o.status !== "cancelled"),

@@ -104,7 +104,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     localStorage.setItem(ORDERS_KEY, JSON.stringify(orders));
   }, [orders, hydrated]);
 
-  // Sinkronisasi status pesanan aktif dari backend /api/v1/orders/{order_no}
+  // Sinkronisasi status pesanan aktif (pause saat tab disembunyikan, paralel via Promise.all)
   useEffect(() => {
     const active = orders.filter(
       (o) => o.step < 3 && o.status !== "cancelled" && o.tracking_token,
@@ -112,30 +112,45 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (active.length === 0) return;
 
     const poll = async () => {
-      for (const order of active) {
-        try {
-          const res = await fetch(`/api/v1/orders/${order.order_no}`, {
-            headers: { "X-Tracking-Token": order.tracking_token },
-            cache: "no-store",
-          });
-          if (!res.ok) continue;
-          const data = (await res.json()) as ApiSchemas["OrderPublicStatus"];
-          setOrders((prev) =>
-            prev.map((o) =>
-              o.order_no === order.order_no
-                ? { ...o, status: data.status, step: data.step }
-                : o,
-            ),
-          );
-        } catch {
-          // ignore network hiccup
-        }
-      }
+      if (document.visibilityState === "hidden") return;
+      const updates = await Promise.all(
+        active.map(async (order) => {
+          try {
+            const res = await fetch(`/api/v1/orders/${order.order_no}`, {
+              headers: { "X-Tracking-Token": order.tracking_token },
+              cache: "no-store",
+            });
+            if (!res.ok) return null;
+            const data = (await res.json()) as ApiSchemas["OrderPublicStatus"];
+            return { order_no: order.order_no, status: data.status, step: data.step };
+          } catch {
+            return null;
+          }
+        }),
+      );
+
+      const valid = updates.filter((u): u is NonNullable<typeof u> => u !== null);
+      if (valid.length === 0) return;
+
+      setOrders((prev) =>
+        prev.map((o) => {
+          const hit = valid.find((u) => u.order_no === o.order_no);
+          return hit ? { ...o, status: hit.status, step: hit.step } : o;
+        }),
+      );
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") poll();
     };
 
     poll();
     const timer = setInterval(poll, 3000);
-    return () => clearInterval(timer);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [cartView, orders.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const subtotal = useMemo(
