@@ -1,5 +1,9 @@
 node_modules
 .next
 .env
+.env.*
 *.tsbuildinfo
 next-env.d.ts
+.brainstorm
+*-openapi.yaml
+
