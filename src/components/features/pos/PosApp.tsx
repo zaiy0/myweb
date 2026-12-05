@@ -80,11 +80,22 @@ export function PosApp({ session, initialMenu }: PosAppProps) {
     }
   }, [router]);
 
-  // Sinkronisasi berkala setiap 3 detik agar pesanan dari web pembeli langsung tampil
+  // Sinkronisasi berkala setiap 3 detik; otomatis jeda saat tab tidak aktif
   useEffect(() => {
+    const run = () => {
+      if (document.visibilityState === "hidden") return;
+      refreshAll();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") refreshAll();
+    };
     refreshAll();
-    const timer = setInterval(refreshAll, 3000);
-    return () => clearInterval(timer);
+    const timer = setInterval(run, 3000);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [refreshAll]);
 
   const toggleTheme = () => {

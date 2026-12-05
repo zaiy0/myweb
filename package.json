@@ -10,7 +10,8 @@
     "format": "prettier --write .",
     "db:migrate": "tsx --env-file=.env scripts/migrate.ts",
     "db:seed": "tsx --env-file=.env scripts/seed.ts",
-    "api:types": "openapi-typescript kopi-kami-openapi.yaml -o src/types/openapi.generated.ts"
+    "api:types": "openapi-typescript kopi-kami-openapi.yaml -o src/types/openapi.generated.ts",
+    "test": "tsx --test tests/qa.test.ts"
   },
   "dependencies": {
     "next": "^15.5.29",
