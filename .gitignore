@@ -6,4 +6,5 @@ node_modules
 next-env.d.ts
 .brainstorm
 *-openapi.yaml
-
+.vscode
+issue.md
