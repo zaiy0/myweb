@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { orm } from "@/db";
+import { orderItems, orders } from "@/db/schema";
 import { ApiException } from "@/lib/apiResponse";
-import { db } from "@/lib/db";
 import { safeCompare } from "@/lib/googleAuth";
 import {
   getSharedStore,
@@ -9,6 +10,7 @@ import {
 } from "@/services/posStore";
 import { getV1Menu, validateV1Promo } from "@/services/v1MenuService";
 import type { ApiOrderStatus, ApiSchemas } from "@/types/api";
+import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
 
 export const v1OrderCreateSchema = z
@@ -212,67 +214,52 @@ export async function createV1Order(
   let orderNo = formatOrderNo(store.seq);
   let orderId: string = randomUUID();
 
-  // Persist ke PostgreSQL bila tersedia
+  // Persist ke PostgreSQL menggunakan transaksi Drizzle ORM bila tersedia
   if (process.env.DATABASE_URL) {
     try {
-      const client = await db.connect();
-      try {
-        await client.query("BEGIN");
-        const countRes = await client.query<{ cnt: string }>(
-          "SELECT COUNT(*)::text AS cnt FROM orders WHERE created_at::date = CURRENT_DATE",
-        );
-        orderNo = formatOrderNo(Number(countRes.rows[0]?.cnt ?? 0) + 1);
-        const inserted = await client.query<{ id: string }>(
-          `INSERT INTO orders
-            (order_no, tracking_token, idempotency_key, customer_name, customer_phone,
-             order_type, table_no, pickup_time, note, payment_method, payment_status,
-             status, promo_code, subtotal, discount, total)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
-           RETURNING id`,
-          [
+      await orm.transaction(async (tx) => {
+        const [{ cnt }] = await tx
+          .select({ cnt: sql<number>`COUNT(*)::int` })
+          .from(orders)
+          .where(sql`${orders.createdAt}::date = CURRENT_DATE`);
+
+        orderNo = formatOrderNo((cnt ?? 0) + 1);
+        const [inserted] = await tx
+          .insert(orders)
+          .values({
             orderNo,
             trackingToken,
-            idempotencyKey || null,
-            input.customer_name,
-            input.customer_phone,
-            input.order_type,
-            input.order_type === "dine_in" ? input.table_no ?? null : null,
-            input.pickup_time ?? null,
-            input.note ?? "",
-            input.payment_method,
+            idempotencyKey: normalizedKey,
+            customerName: input.customer_name,
+            customerPhone: input.customer_phone,
+            orderType: input.order_type,
+            tableNo: input.order_type === "dine_in" ? input.table_no ?? null : null,
+            pickupTime: input.pickup_time ?? null,
+            note: input.note ?? "",
+            paymentMethod: input.payment_method,
             paymentStatus,
             status,
             promoCode,
             subtotal,
             discount,
             total,
-          ],
+          })
+          .returning({ id: orders.id });
+
+        orderId = inserted.id;
+        await tx.insert(orderItems).values(
+          lines.map((line) => ({
+            orderId,
+            productId: line.product_id,
+            productName: line.product_name,
+            qty: line.qty,
+            unitPrice: line.unit_price,
+            lineTotal: line.line_total,
+            optionsJson: line.options,
+            note: line.note,
+          })),
         );
-        orderId = inserted.rows[0].id;
-        for (const line of lines) {
-          await client.query(
-            `INSERT INTO order_items
-              (order_id, product_id, product_name, qty, unit_price, line_total, options_json, note)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-            [
-              orderId,
-              line.product_id,
-              line.product_name,
-              line.qty,
-              line.unit_price,
-              line.line_total,
-              JSON.stringify(line.options),
-              line.note,
-            ],
-          );
-        }
-        await client.query("COMMIT");
-      } catch (err) {
-        await client.query("ROLLBACK");
-        throw err;
-      } finally {
-        client.release();
-      }
+      });
     } catch (err) {
       if (err instanceof ApiException) throw err;
     }
@@ -333,7 +320,6 @@ export async function getV1OrderStatus(
     );
   }
 
-  // Cek shared store terlebih dahulu (selalu sinkron dengan aksi POS)
   const mem = getSharedStore().orders.find((o) => o.order_no === orderNo);
   if (mem) {
     const validToken = Boolean(
@@ -355,41 +341,40 @@ export async function getV1OrderStatus(
 
   if (process.env.DATABASE_URL) {
     try {
-      const { rows } = await db.query<{
-        order_no: string;
-        tracking_token: string;
-        customer_phone: string;
-        status: ApiOrderStatus;
-        total: number;
-        updated_at: Date;
-        items: ApiSchemas["OrderLine"][];
-      }>(
-        `SELECT o.order_no, o.tracking_token, o.customer_phone, o.status, o.total, o.updated_at,
-          COALESCE((
-            SELECT json_agg(json_build_object(
-              'product_id', i.product_id, 'product_name', i.product_name, 'qty', i.qty,
-              'options', i.options_json, 'note', i.note,
-              'unit_price', i.unit_price, 'line_total', i.line_total
-            ) ORDER BY i.id)
-            FROM order_items i WHERE i.order_id = o.id
-          ), '[]'::json) AS items
-         FROM orders o WHERE o.order_no = $1`,
-        [orderNo],
-      );
-      const row = rows[0];
+      const [row] = await orm
+        .select()
+        .from(orders)
+        .where(eq(orders.orderNo, orderNo))
+        .limit(1);
+
       if (row) {
-        const validToken = auth.token && auth.token === row.tracking_token;
-        const validPhone = auth.phone && auth.phone === row.customer_phone;
+        const validToken = Boolean(
+          auth.token && safeCompare(auth.token, row.trackingToken),
+        );
+        const validPhone = Boolean(auth.phone && auth.phone === row.customerPhone);
         if (!validToken && !validPhone) {
           throw new ApiException("not_found", "Pesanan tidak ditemukan.", 404);
         }
+        const items = await orm
+          .select()
+          .from(orderItems)
+          .where(eq(orderItems.orderId, row.id));
+
         return {
-          order_no: row.order_no,
+          order_no: row.orderNo,
           status: row.status,
           step: statusToStep(row.status),
           total: row.total,
-          items: row.items,
-          updated_at: row.updated_at.toISOString(),
+          items: items.map((i) => ({
+            product_id: i.productId,
+            product_name: i.productName,
+            qty: i.qty,
+            options: i.optionsJson,
+            note: i.note,
+            unit_price: i.unitPrice,
+            line_total: i.lineTotal,
+          })),
+          updated_at: row.updatedAt.toISOString(),
         };
       }
     } catch (err) {

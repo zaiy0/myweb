@@ -1,89 +1,11 @@
-import { Pool, type PoolClient } from "pg";
+import { drizzle } from "drizzle-orm/node-postgres";
+import { Pool } from "pg";
+import * as schema from "../src/db/schema";
 import { PRODUCT_VISUALS, SEED_MENU } from "../src/lib/catalogFallback";
 
 const DEFAULT_PROMOS = [
-  { code: "SELA10", discountType: "PERCENT", value: 10 },
-] as const;
-
-async function seedCategories(client: PoolClient): Promise<void> {
-  for (const category of SEED_MENU.categories) {
-    await client.query(
-      `INSERT INTO categories (id, name, sort_order)
-       VALUES ($1, $2, $3)
-       ON CONFLICT (name) DO NOTHING`,
-      [category.id, category.name, category.sort_order ?? 0],
-    );
-  }
-}
-
-async function seedOptionGroups(client: PoolClient): Promise<void> {
-  for (const [groupIndex, group] of SEED_MENU.option_groups.entries()) {
-    await client.query(
-      `INSERT INTO option_groups (id, name, type, is_required, sort_order)
-       VALUES ($1, $2, $3, $4, $5)
-       ON CONFLICT (name) DO NOTHING`,
-      [group.id, group.name, group.type, group.is_required ?? false, groupIndex],
-    );
-
-    for (const [itemIndex, item] of (group.items ?? []).entries()) {
-      await client.query(
-        `INSERT INTO option_items (id, group_id, label, price_delta, is_default, sort_order)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         ON CONFLICT (group_id, label) DO NOTHING`,
-        [
-          item.id,
-          group.id,
-          item.label,
-          item.price_delta ?? 0,
-          item.is_default ?? false,
-          itemIndex,
-        ],
-      );
-    }
-  }
-}
-
-async function seedProducts(client: PoolClient): Promise<void> {
-  for (const product of SEED_MENU.products) {
-    const isFeatured = Boolean(PRODUCT_VISUALS[product.name]?.isFeatured);
-
-    await client.query(
-      `INSERT INTO products
-         (id, category_id, name, description, base_price, is_featured, is_available)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
-       ON CONFLICT (name) DO NOTHING`,
-      [
-        product.id,
-        product.category_id,
-        product.name,
-        product.description ?? "",
-        product.base_price,
-        isFeatured,
-        product.available,
-      ],
-    );
-
-    for (const groupId of product.option_group_ids ?? []) {
-      await client.query(
-        `INSERT INTO product_option_groups (product_id, group_id)
-         VALUES ($1, $2)
-         ON CONFLICT DO NOTHING`,
-        [product.id, groupId],
-      );
-    }
-  }
-}
-
-async function seedPromos(client: PoolClient): Promise<void> {
-  for (const promo of DEFAULT_PROMOS) {
-    await client.query(
-      `INSERT INTO promos (code, discount_type, value, is_active)
-       VALUES ($1, $2, $3, TRUE)
-       ON CONFLICT (code) DO NOTHING`,
-      [promo.code, promo.discountType, promo.value],
-    );
-  }
-}
+  { code: "SELA10", discountType: "PERCENT" as const, value: 10 },
+];
 
 async function seed(): Promise<void> {
   const connectionString = process.env.DATABASE_URL;
@@ -92,21 +14,94 @@ async function seed(): Promise<void> {
   }
 
   const pool = new Pool({ connectionString });
-  const client = await pool.connect();
+  const db = drizzle(pool, { schema });
 
   try {
-    await client.query("BEGIN");
-    await seedCategories(client);
-    await seedOptionGroups(client);
-    await seedProducts(client);
-    await seedPromos(client);
-    await client.query("COMMIT");
-    console.log("Seed Kopi Kami selesai.");
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
+    await db.transaction(async (tx) => {
+      await tx
+        .insert(schema.categories)
+        .values(
+          SEED_MENU.categories.map((c) => ({
+            id: c.id!,
+            name: c.name!,
+            sortOrder: c.sort_order ?? 0,
+          })),
+        )
+        .onConflictDoNothing();
+
+      for (const [groupIndex, group] of SEED_MENU.option_groups.entries()) {
+        await tx
+          .insert(schema.optionGroups)
+          .values({
+            id: group.id!,
+            name: group.name!,
+            type: group.type!,
+            isRequired: group.is_required ?? false,
+            sortOrder: groupIndex,
+          })
+          .onConflictDoNothing();
+
+        const items = group.items ?? [];
+        if (items.length > 0) {
+          await tx
+            .insert(schema.optionItems)
+            .values(
+              items.map((item, itemIndex) => ({
+                id: item.id!,
+                groupId: group.id!,
+                label: item.label!,
+                priceDelta: item.price_delta ?? 0,
+                isDefault: item.is_default ?? false,
+                sortOrder: itemIndex,
+              })),
+            )
+            .onConflictDoNothing();
+        }
+      }
+
+      for (const product of SEED_MENU.products) {
+        await tx
+          .insert(schema.products)
+          .values({
+            id: product.id,
+            categoryId: product.category_id!,
+            name: product.name,
+            description: product.description ?? "",
+            basePrice: product.base_price,
+            isFeatured: Boolean(PRODUCT_VISUALS[product.name]?.isFeatured),
+            isAvailable: product.available,
+          })
+          .onConflictDoNothing();
+
+        const groupIds = product.option_group_ids ?? [];
+        if (groupIds.length > 0) {
+          await tx
+            .insert(schema.productOptionGroups)
+            .values(
+              groupIds.map((groupId) => ({
+                productId: product.id,
+                groupId,
+              })),
+            )
+            .onConflictDoNothing();
+        }
+      }
+
+      await tx
+        .insert(schema.promos)
+        .values(
+          DEFAULT_PROMOS.map((p) => ({
+            code: p.code,
+            discountType: p.discountType,
+            value: p.value,
+            isActive: true,
+          })),
+        )
+        .onConflictDoNothing();
+    });
+
+    console.log("Seed Kopi Kami (Drizzle ORM) selesai.");
   } finally {
-    client.release();
     await pool.end();
   }
 }

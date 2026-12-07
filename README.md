@@ -1,6 +1,6 @@
 # Kopi Kami
 
-Web app pemesanan kopi & POS kasir/barista dibuat dengan **Next.js (App Router)**, **Tailwind CSS**, dan **PostgreSQL**.
+Web app pemesanan kopi & POS kasir/barista dibuat dengan **Next.js (App Router)**, **Tailwind CSS**, **PostgreSQL**, dan **Drizzle ORM**.
 
 ## Kontrak API (Contract-First)
 
@@ -19,8 +19,9 @@ npm run api:types
 ```bash
 npm install
 # buat file .env (DATABASE_URL, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, AUTH_SECRET)
-npm run db:migrate            # buat tabel (bila memakai PostgreSQL)
+npm run db:push               # sinkronkan skema Drizzle ke PostgreSQL (atau npm run db:migrate)
 npm run db:seed               # isi menu contoh dan promo SELA10
+npm run db:studio             # (opsional) buka Drizzle Studio GUI
 npm run dev
 ```
 

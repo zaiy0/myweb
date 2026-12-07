@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { orm } from "@/db";
+import { orders } from "@/db/schema";
 import { ApiException } from "@/lib/apiResponse";
-import { db } from "@/lib/db";
 import { hasPermission, type PosSession } from "@/lib/googleAuth";
 import {
   getMissingIngredientsForOrder,
@@ -10,6 +11,7 @@ import {
 } from "@/services/posStore";
 import { formatOrderNo, priceOrderItems } from "@/services/v1OrderService";
 import type { ApiSchemas } from "@/types/api";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 
 export const walkInOrderSchema = z.object({
@@ -125,12 +127,16 @@ function projectOrderForRole(
 async function syncOrderStatusToDb(order: UnifiedOrder): Promise<void> {
   if (!process.env.DATABASE_URL) return;
   try {
-    await db.query(
-      `UPDATE orders
-       SET status = $2, payment_status = $3, updated_at = NOW()
-       WHERE order_no = $1`,
-      [order.order_no, order.status, order.payment_status],
-    );
+    const dbPaymentStatus =
+      order.payment_status === "refunded" ? "paid" : order.payment_status;
+    await orm
+      .update(orders)
+      .set({
+        status: order.status,
+        paymentStatus: dbPaymentStatus,
+        updatedAt: new Date(),
+      })
+      .where(eq(orders.orderNo, order.order_no));
   } catch {
     // ignore bila DB belum menyala
   }
