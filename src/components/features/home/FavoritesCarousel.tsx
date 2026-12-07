@@ -3,11 +3,10 @@
 import { useStore } from "@/components/features/store/StoreProvider";
 import { ProductArtwork } from "@/components/ui/Icons";
 import { getProductVisual, PROMO_CARDS } from "@/lib/catalogFallback";
+import { fmtRp } from "@/lib/format";
 import type { ApiSchemas } from "@/types/api";
 import type { CSSProperties } from "react";
 import { useRef } from "react";
-
-const fmtRp = (n: number) => `Rp ${n.toLocaleString("id-ID")}`;
 
 export function FavoritesCarousel({
   products,

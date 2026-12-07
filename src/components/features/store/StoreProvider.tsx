@@ -1,5 +1,6 @@
 "use client";
 
+import { toggleTheme as switchTheme } from "@/lib/theme";
 import type { ApiSchemas } from "@/types/api";
 import {
   createContext,
@@ -63,7 +64,6 @@ interface StoreContextValue {
   removeItem: (key: string) => void;
   applyPromo: (code: string) => Promise<void>;
   addOrder: (order: TrackedOrder) => void;
-  advanceOrderDemo: (orderNo: string) => void;
   clearCartAndPromo: () => void;
   toggleTheme: () => void;
 }
@@ -87,7 +87,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const savedCart = localStorage.getItem(CART_KEY);
       if (savedCart) setCart(JSON.parse(savedCart) as CartItem[]);
       const savedOrders = localStorage.getItem(ORDERS_KEY);
-      if (savedOrders) setOrders(JSON.parse(savedOrders) as TrackedOrder[]);
+      if (savedOrders) {
+        const parsed = JSON.parse(savedOrders) as TrackedOrder[];
+        const seen = new Set<string>();
+        setOrders(
+          parsed.filter((o) => {
+            if (!o.order_no || seen.has(o.order_no)) return false;
+            seen.add(o.order_no);
+            return true;
+          }),
+        );
+      }
     } catch {
       // ignore corrupted storage
     }
@@ -243,21 +253,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const addOrder = useCallback((order: TrackedOrder) => {
-    setOrders((prev) => [order, ...prev.slice(0, 19)]);
-  }, []);
-
-  const advanceOrderDemo = useCallback((orderNo: string) => {
     setOrders((prev) =>
-      prev.map((o) => (o.order_no === orderNo && o.step < 3 ? { ...o, step: o.step + 1 } : o)),
+      [order, ...prev.filter((o) => o.order_no !== order.order_no)].slice(0, 20),
     );
   }, []);
 
   const toggleTheme = useCallback(() => {
-    const root = document.documentElement;
-    const isDark = root.dataset.theme
-      ? root.dataset.theme === "dark"
-      : window.matchMedia("(prefers-color-scheme: dark)").matches;
-    root.dataset.theme = isDark ? "light" : "dark";
+    switchTheme();
   }, []);
 
   const value = useMemo<StoreContextValue>(
@@ -283,7 +285,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       removeItem,
       applyPromo,
       addOrder,
-      advanceOrderDemo,
       clearCartAndPromo,
       toggleTheme,
     }),
@@ -301,7 +302,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       removeItem,
       applyPromo,
       addOrder,
-      advanceOrderDemo,
       clearCartAndPromo,
       toggleTheme,
     ],

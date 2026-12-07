@@ -16,6 +16,7 @@ import {
   type StockSnapshot,
 } from "@/components/features/pos/types";
 import type { PosSession } from "@/lib/googleAuth";
+import { toggleTheme } from "@/lib/theme";
 import type { ApiSchemas } from "@/types/api";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -97,14 +98,6 @@ export function PosApp({ session, initialMenu }: PosAppProps) {
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [refreshAll]);
-
-  const toggleTheme = () => {
-    const root = document.documentElement;
-    const isDark = root.dataset.theme
-      ? root.dataset.theme === "dark"
-      : window.matchMedia("(prefers-color-scheme: dark)").matches;
-    root.dataset.theme = isDark ? "light" : "dark";
-  };
 
   const handleLogout = async () => {
     await fetch("/api/auth/logout", { method: "POST" });

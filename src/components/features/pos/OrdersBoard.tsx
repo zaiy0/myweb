@@ -267,7 +267,9 @@ export function OrdersBoard({
                         <span style={{ color: "var(--mu)", fontSize: "14px" }}>
                           {order.order_type === "dine_in"
                             ? `Meja ${order.table_no}`
-                            : "Ambil sendiri"}
+                            : order.pickup_time
+                              ? `Ambil · ${order.pickup_time}`
+                              : "Ambil sendiri"}
                         </span>
                         {order.source === "pos" && (
                           <span className="pos-pill n">Di kasir</span>

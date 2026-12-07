@@ -1,44 +1,48 @@
-# Kopi kami
+# Kopi Kami
 
-Web app Kopi Kami dibuat dengan **Next.js (App Router)**, **Tailwind CSS**, dan **PostgreSQL**.
+Web app pemesanan kopi & POS kasir/barista dibuat dengan **Next.js (App Router)**, **Tailwind CSS**, dan **PostgreSQL**.
 
 ## Kontrak API (Contract-First)
 
-Seluruh modul (**Web Pembeli**, **POS**, dan **ERP**) mengacu pada satu kontrak resmi:
-- **OpenAPI Spec:** [kopi-kami-openapi.yaml](./kopi-kami-openapi.yaml)
+Seluruh modul mengacu pada kontrak OpenAPI:
 - **Panduan & Gap Analysis:** [API_CONTRACT.md](./API_CONTRACT.md)
+- **Dokumentasi Lengkap:** [issue.md](./issue.md)
 - **Tipe TypeScript (otomatis):** `src/types/openapi.generated.ts` (akses via `src/types/api.ts`)
 
-Setiap kali `kopi-kami-openapi.yaml` diperbarui, jalankan:
+Setiap kali file OpenAPI YAML diperbarui, jalankan:
 ```bash
 npm run api:types
 ```
 
 ## Menjalankan
 
-Pastikan PostgreSQL sudah terpasang (lokal atau cloud seperti Neon/Supabase) dan database sudah dibuat.
-
 ```bash
 npm install
-cp .env.example .env          # sesuaikan DATABASE_URL dan BARISTA_PIN
-npm run db:migrate            # buat tabel
-npm run db:seed               # isi menu contoh dan promo kami10
+# buat file .env (DATABASE_URL, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, AUTH_SECRET)
+npm run db:migrate            # buat tabel (bila memakai PostgreSQL)
+npm run db:seed               # isi menu contoh dan promo SELA10
 npm run dev
 ```
 
-- Pelanggan: http://localhost:3000
-- Barista: http://localhost:3000/barista (masuk dengan `BARISTA_PIN`)
+- **Web Pembeli:** http://localhost:3000
+- **POS Kasir & Barista:** http://localhost:3000/pos (login Google OAuth atau mode demo lokal)
+
+## Pengujian
+
+```bash
+npm test          # automated QA unit & integration tests
+npm run lint      # ESLint
+npm run build     # production build
+```
 
 ## Struktur
 
-```
-src/app/            routing & halaman (tipis)
-src/components/     ui/ (generik) dan features/ (per fitur)
-src/services/       logika bisnis (harga, promo, pesanan)
-src/repositories/   akses PostgreSQL
-src/lib/            konstanta, validasi, util
-db/schema.sql       skema database
+```text
+src/app/            routing, halaman (/ & /pos), & API Route Handlers (/api/v1/*)
+src/components/     ui/ (Icons) dan features/ (home, menu, cart, store, pos, layout)
+src/services/       logika bisnis (v1MenuService, v1OrderService, posOrderService, stockService)
+src/lib/            db, googleAuth, rateLimit, apiResponse, format, theme, constants
+db/schema.sql       skema PostgreSQL (UUID)
 scripts/            migrate & seed
+tests/              automated QA test suite
 ```
-
-Aturan utama: komponen UI tidak mengakses database; seluruh harga dan diskon dihitung ulang di server (`quoteService`).

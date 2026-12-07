@@ -8,3 +8,5 @@ next-env.d.ts
 *-openapi.yaml
 .vscode
 issue.md
+API_CONTRACT.md
+tsconfig.tsbuildinfo
