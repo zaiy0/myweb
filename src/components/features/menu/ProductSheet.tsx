@@ -3,11 +3,11 @@
 import { useStore } from "@/components/features/store/StoreProvider";
 import { ProductArtwork } from "@/components/ui/Icons";
 import { getProductVisual } from "@/lib/catalogFallback";
+import { fmtRp } from "@/lib/format";
+import { useDialogLock } from "@/lib/useDialogLock";
 import type { ApiSchemas } from "@/types/api";
 import type { CSSProperties, FormEvent } from "react";
-import { useEffect, useMemo, useState } from "react";
-
-const fmtRp = (n: number) => `Rp ${n.toLocaleString("id-ID")}`;
+import { useMemo, useState } from "react";
 
 export function ProductSheet({
   optionGroups,
@@ -15,19 +15,7 @@ export function ProductSheet({
   optionGroups: ApiSchemas["OptionGroup"][];
 }) {
   const { activeProduct, closeProduct } = useStore();
-
-  useEffect(() => {
-    if (!activeProduct) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") closeProduct();
-    };
-    document.addEventListener("keydown", onKey);
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.body.style.overflow = "";
-    };
-  }, [activeProduct, closeProduct]);
+  useDialogLock(activeProduct !== null, closeProduct);
 
   if (!activeProduct) return null;
 

@@ -1,17 +1,15 @@
 "use client";
 
-import { Button } from "@/components/ui/Button";
-
 export default function ErrorPage({ reset }: { reset: () => void }) {
   return (
-    <div className="mx-auto max-w-md px-4 py-20 text-center">
-      <h1 className="text-2xl font-bold">Ups, ada yang salah</h1>
-      <p className="mt-2 text-coffee-700">
+    <div style={{ maxWidth: "420px", margin: "80px auto", textAlign: "center", padding: "0 16px" }}>
+      <h1>Ups, ada yang salah</h1>
+      <p style={{ color: "var(--mu)", margin: "12px 0 24px" }}>
         Halaman gagal dimuat. Coba lagi sebentar.
       </p>
-      <Button className="mt-5" onClick={reset}>
+      <button type="button" className="kk-cta" onClick={reset}>
         Coba lagi
-      </Button>
+      </button>
     </div>
   );
 }

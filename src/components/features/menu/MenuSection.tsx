@@ -3,6 +3,7 @@
 import { useStore } from "@/components/features/store/StoreProvider";
 import { ProductArtwork } from "@/components/ui/Icons";
 import { getProductVisual } from "@/lib/catalogFallback";
+import { fmtRp } from "@/lib/format";
 import type { ApiSchemas } from "@/types/api";
 import type { CSSProperties } from "react";
 import { useState } from "react";
@@ -14,8 +15,6 @@ const CATEGORY_ICONS: Record<string, string> = {
   "Non-Kopi": "#i-cold",
   Snack: "#i-cake",
 };
-
-const fmtRp = (n: number) => `Rp ${n.toLocaleString("id-ID")}`;
 
 export function MenuSection({ menu }: { menu: ApiSchemas["MenuResponse"] }) {
   const { openProduct } = useStore();
