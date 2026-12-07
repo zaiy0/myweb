@@ -9,11 +9,15 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "db:migrate": "tsx --env-file=.env scripts/migrate.ts",
+    "db:push": "drizzle-kit push",
+    "db:generate": "drizzle-kit generate",
+    "db:studio": "drizzle-kit studio",
     "db:seed": "tsx --env-file=.env scripts/seed.ts",
     "api:types": "openapi-typescript kopi-kami-openapi.yaml -o src/types/openapi.generated.ts",
     "test": "tsx --test tests/qa.test.ts"
   },
   "dependencies": {
+    "drizzle-orm": "^0.45.4",
     "next": "^15.5.29",
     "pg": "^8.23.1",
     "react": "^19.0.0",
@@ -27,6 +31,7 @@
     "@types/pg": "^8.23.1",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "drizzle-kit": "^0.31.11",
     "eslint": "^9.0.0",
     "eslint-config-next": "^15.5.29",
     "openapi-typescript": "^7.13.0",

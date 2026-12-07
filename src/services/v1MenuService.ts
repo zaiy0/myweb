@@ -1,49 +1,16 @@
+import { orm } from "@/db";
+import {
+  categories,
+  optionGroups,
+  optionItems,
+  productOptionGroups,
+  products,
+  promos,
+} from "@/db/schema";
 import { SEED_MENU } from "@/lib/catalogFallback";
-import { db } from "@/lib/db";
 import { getMissingIngredientsForProduct } from "@/services/posStore";
 import type { ApiSchemas } from "@/types/api";
-
-interface CategoryRow {
-  id: string;
-  name: string;
-  sort_order: number;
-}
-
-interface ProductRow {
-  id: string;
-  category_id: string;
-  name: string;
-  description: string;
-  base_price: number;
-  image_url: string | null;
-  is_available: boolean;
-}
-
-interface OptionGroupRow {
-  id: string;
-  name: string;
-  type: "single" | "multi";
-  is_required: boolean;
-}
-
-interface OptionItemRow {
-  id: string;
-  group_id: string;
-  label: string;
-  price_delta: number;
-  is_default: boolean;
-}
-
-interface ProductOptionRow {
-  product_id: string;
-  group_id: string;
-}
-
-interface PromoRow {
-  code: string;
-  discount_type: "PERCENT" | "FIXED";
-  value: number;
-}
+import { and, asc, eq, sql } from "drizzle-orm";
 
 function applyStockAvailability(
   menu: ApiSchemas["MenuResponse"],
@@ -66,63 +33,66 @@ export async function getV1Menu(): Promise<ApiSchemas["MenuResponse"]> {
 
   try {
     const [cats, prods, groups, items, links] = await Promise.all([
-      db.query<CategoryRow>(
-        "SELECT id, name, sort_order FROM categories ORDER BY sort_order, name",
-      ),
-      db.query<ProductRow>(
-        "SELECT id, category_id, name, description, base_price, image_url, is_available FROM products ORDER BY name",
-      ),
-      db.query<OptionGroupRow>(
-        "SELECT id, name, type, is_required FROM option_groups ORDER BY sort_order, name",
-      ),
-      db.query<OptionItemRow>(
-        "SELECT id, group_id, label, price_delta, is_default FROM option_items ORDER BY sort_order, label",
-      ),
-      db.query<ProductOptionRow>(
-        "SELECT product_id, group_id FROM product_option_groups",
-      ),
+      orm
+        .select()
+        .from(categories)
+        .orderBy(asc(categories.sortOrder), asc(categories.name)),
+      orm.select().from(products).orderBy(asc(products.name)),
+      orm
+        .select()
+        .from(optionGroups)
+        .orderBy(asc(optionGroups.sortOrder), asc(optionGroups.name)),
+      orm
+        .select()
+        .from(optionItems)
+        .orderBy(asc(optionItems.sortOrder), asc(optionItems.label)),
+      orm.select().from(productOptionGroups),
     ]);
 
-    if (prods.rows.length === 0) {
+    if (prods.length === 0) {
       return applyStockAvailability(SEED_MENU);
     }
 
     const itemsByGroup = new Map<string, ApiSchemas["OptionItem"][]>();
-    for (const item of items.rows) {
-      const list = itemsByGroup.get(item.group_id) ?? [];
+    for (const item of items) {
+      const list = itemsByGroup.get(item.groupId) ?? [];
       list.push({
         id: item.id,
         label: item.label,
-        price_delta: item.price_delta,
-        is_default: item.is_default,
+        price_delta: item.priceDelta,
+        is_default: item.isDefault,
       });
-      itemsByGroup.set(item.group_id, list);
+      itemsByGroup.set(item.groupId, list);
     }
 
     const groupsByProduct = new Map<string, string[]>();
-    for (const link of links.rows) {
-      const list = groupsByProduct.get(link.product_id) ?? [];
-      list.push(link.group_id);
-      groupsByProduct.set(link.product_id, list);
+    for (const link of links) {
+      const list = groupsByProduct.get(link.productId) ?? [];
+      list.push(link.groupId);
+      groupsByProduct.set(link.productId, list);
     }
 
     return applyStockAvailability({
-      categories: cats.rows,
-      option_groups: groups.rows.map((g) => ({
+      categories: cats.map((c) => ({
+        id: c.id,
+        name: c.name,
+        sort_order: c.sortOrder,
+      })),
+      option_groups: groups.map((g) => ({
         id: g.id,
         name: g.name,
         type: g.type,
-        is_required: g.is_required,
+        is_required: g.isRequired,
         items: itemsByGroup.get(g.id) ?? [],
       })),
-      products: prods.rows.map((p) => ({
+      products: prods.map((p) => ({
         id: p.id,
-        category_id: p.category_id,
+        category_id: p.categoryId,
         name: p.name,
         description: p.description,
-        base_price: p.base_price,
-        image_url: p.image_url,
-        available: p.is_available,
+        base_price: p.basePrice,
+        image_url: p.imageUrl,
+        available: p.isAvailable,
         option_group_ids: groupsByProduct.get(p.id) ?? [],
       })),
     });
@@ -140,19 +110,23 @@ export async function validateV1Promo(
     return { valid: false, discount: 0, reason: "Kode promo kosong." };
   }
 
-  let promo: PromoRow | null = null;
+  let promo: { discountType: "PERCENT" | "FIXED"; value: number } | null = null;
   if (process.env.DATABASE_URL) {
     try {
-      const { rows } = await db.query<PromoRow>(
-        "SELECT code, discount_type, value FROM promos WHERE UPPER(code) = $1 AND is_active",
-        [code],
-      );
+      const rows = await orm
+        .select({
+          discountType: promos.discountType,
+          value: promos.value,
+        })
+        .from(promos)
+        .where(and(sql`UPPER(${promos.code}) = ${code}`, eq(promos.isActive, true)))
+        .limit(1);
       promo = rows[0] ?? null;
     } catch {
-      promo = code === "SELA10" ? { code: "SELA10", discount_type: "PERCENT", value: 10 } : null;
+      promo = code === "SELA10" ? { discountType: "PERCENT", value: 10 } : null;
     }
   } else if (code === "SELA10") {
-    promo = { code: "SELA10", discount_type: "PERCENT", value: 10 };
+    promo = { discountType: "PERCENT", value: 10 };
   }
 
   if (!promo) {
@@ -160,7 +134,7 @@ export async function validateV1Promo(
   }
 
   const rawDiscount =
-    promo.discount_type === "PERCENT"
+    promo.discountType === "PERCENT"
       ? Math.round((subtotal * promo.value) / 100)
       : promo.value;
 
