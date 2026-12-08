@@ -11,7 +11,7 @@ import type { ReactNode } from "react";
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
 
-  if (pathname?.startsWith("/pos")) {
+  if (pathname?.startsWith("/pos") || pathname?.startsWith("/admin")) {
     return <>{children}</>;
   }
 

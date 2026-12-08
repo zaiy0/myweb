@@ -13,6 +13,20 @@ import {
 } from "../src/services/posService";
 import { getSharedStore, resetSharedStoreForTest } from "../src/services/posStore";
 import { createV1Order, getV1OrderStatus } from "../src/services/v1OrderService";
+import type { AdminSession } from "../src/lib/adminAuth";
+import {
+  adjustAdminIngredient,
+  authenticateAdmin,
+  createAdminProduct,
+  createAdminUser,
+  getAdminDashboard,
+  listAdminProducts,
+  listAdminUsers,
+  reviewAdminWaste,
+  softDeleteAdminProduct,
+  updateAdminIngredient,
+} from "../src/services/adminService";
+import { getAdminStore, resetAdminStoreForTest } from "../src/services/adminStore";
 
 const kasirSession: PosSession = {
   employee_id: "emp-kasir",
@@ -207,5 +221,135 @@ describe("Kopi Kami QA Suite", () => {
     const blocked = checkRateLimit(req, "test", 2, 60_000);
     assert.equal(blocked?.status, 429);
     assert.ok(blocked?.headers.get("Retry-After"));
+  });
+});
+
+describe("Admin Control Center Suite", () => {
+  const ownerSession: AdminSession = {
+    user_id: "u1",
+    name: "Budi Hartono",
+    email: "owner@kopikami.id",
+    role: "owner",
+    logged_in_at: new Date().toISOString(),
+    exp: Date.now() + 60_000,
+  };
+
+  const headSession: AdminSession = {
+    user_id: "u2",
+    name: "Tika Wulandari",
+    email: "head@kopikami.id",
+    role: "head_barista",
+    logged_in_at: new Date().toISOString(),
+    exp: Date.now() + 60_000,
+  };
+
+  beforeEach(() => {
+    resetAdminStoreForTest();
+    resetSharedStoreForTest();
+  });
+
+  it("menolak Barista login ke Admin dan mengizinkan Owner serta Head Barista", () => {
+    const owner = authenticateAdmin({
+      email: "owner@kopikami.id",
+      password: "admin123",
+    });
+    assert.equal(owner.role, "owner");
+
+    assert.throws(
+      () =>
+        authenticateAdmin({
+          email: "dimas@kopikami.id",
+          password: "barista1",
+        }),
+      (err: { status?: number }) => err.status === 403,
+    );
+  });
+
+  it("melakukan Soft Delete menu dan menghitung ulang HPP otomatis saat harga bahan berubah", () => {
+    const created = createAdminProduct(ownerSession, {
+      name: "Kopi Susu Oat",
+      category: "Kopi",
+      price: 25000,
+      is_best_seller: true,
+      is_available: true,
+      is_promo: true,
+      discount_percent: 10,
+      recipe: [
+        { ingredient_id: "i1", qty: 18 }, // 18 * 260 = 4680
+        { ingredient_id: "i2", qty: 150 }, // 150 * 18 = 2700
+      ],
+    });
+    assert.equal(created.cost_price, 7380);
+
+    // Ubah harga Susu UHT (i2) dari 18 -> 20 -> HPP naik 150 * 2 = 300
+    const upd = updateAdminIngredient(ownerSession, "i2", {
+      name: "Susu UHT",
+      unit: "ml",
+      cost_per_unit: 20,
+      min_stock: 4000,
+    });
+    assert.ok(upd.recalculated_products >= 1);
+    const refreshed = getAdminStore().products.find((p) => p.id === created.id)!;
+    assert.equal(refreshed.cost_price, 7680);
+
+    // Soft delete: hilang dari list aktif, tapi tetap ada di store dengan deleted_at
+    const del = softDeleteAdminProduct(ownerSession, created.id);
+    assert.ok(del.deleted_at);
+    assert.equal(
+      listAdminProducts(ownerSession).products.some((p) => p.id === created.id),
+      false,
+    );
+    assert.ok(getAdminStore().products.find((p) => p.id === created.id)?.deleted_at);
+  });
+
+  it("menjaga RBAC /users khusus Owner, validasi PIN 6 digit, dan persetujuan waste", () => {
+    assert.throws(
+      () => listAdminUsers(headSession),
+      (err: { status?: number }) => err.status === 403,
+    );
+
+    // PIN bukan 6 digit ditolak
+    assert.throws(() =>
+      createAdminUser(ownerSession, {
+        name: "Baru",
+        email: "baru@kopikami.id",
+        role: "barista",
+        is_active: true,
+        password: "password123",
+        pin: "1234",
+      }),
+    );
+
+    const user = createAdminUser(ownerSession, {
+      name: "Baru",
+      email: "baru@kopikami.id",
+      role: "head_barista",
+      is_active: true,
+      password: "password123",
+      pin: "654321",
+    });
+    assert.equal(user.role, "head_barista");
+
+    // Setujui waste pending (w1: 500 ml susu) -> stok susu berkurang 500
+    const before = getAdminStore().ingredients.find((i) => i.id === "i2")!.current_stock;
+    reviewAdminWaste(ownerSession, "w1", { status: "approved" });
+    const after = getAdminStore().ingredients.find((i) => i.id === "i2")!.current_stock;
+    assert.equal(before - after, 500);
+
+    // Restock menambah stok
+    adjustAdminIngredient(ownerSession, {
+      ingredient_id: "i2",
+      type: "restock",
+      qty: 1000,
+    });
+    assert.equal(
+      getAdminStore().ingredients.find((i) => i.id === "i2")!.current_stock,
+      after + 1000,
+    );
+
+    // Dashboard mengembalikan 4 KPI & 7 hari grafik
+    const dash = getAdminDashboard(ownerSession);
+    assert.equal(dash.sales_7_days.length, 7);
+    assert.ok(dash.today_revenue >= 0);
   });
 });

@@ -1,8 +1,6 @@
 "use client";
 
-import type { PosRole } from "@/lib/googleAuth";
-import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 
 interface PosLoginProps {
   googleConfigured: boolean;
@@ -20,27 +18,55 @@ const ERROR_MESSAGES: Record<string, string> = {
 };
 
 export function PosLogin({ googleConfigured, errorCode }: PosLoginProps) {
-  const router = useRouter();
-  const [role, setRole] = useState<PosRole>("kasir");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(
     errorCode ? ERROR_MESSAGES[errorCode] ?? "Login gagal." : "",
   );
 
-  const handleDemoGoogle = async () => {
+  const handlePasswordSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setLoading(true);
+    setError("");
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error?.message ?? "Email atau password salah.");
+        return;
+      }
+      window.location.assign("/pos");
+    } catch {
+      setError("Koneksi bermasalah.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleGoogleLogin = async () => {
+    if (googleConfigured) {
+      window.location.assign("/api/auth/google?role=kasir");
+      return;
+    }
     setLoading(true);
     setError("");
     try {
       const res = await fetch("/api/auth/demo-google", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ role }),
+        body: JSON.stringify({ role: "kasir" }),
       });
+      const data = await res.json();
       if (!res.ok) {
-        setError("Gagal masuk mode demo.");
+        setError(data.error?.message ?? "Gagal masuk menggunakan Google.");
         return;
       }
-      router.refresh();
+      window.location.assign("/pos");
     } catch {
       setError("Koneksi bermasalah.");
     } finally {
@@ -50,7 +76,11 @@ export function PosLogin({ googleConfigured, errorCode }: PosLoginProps) {
 
   return (
     <div className="pos-root pos-login">
-      <div className="pos-lc kk-glass">
+      <form
+        className="pos-lc kk-glass"
+        onSubmit={handlePasswordSubmit}
+        noValidate
+      >
         <span className="pos-logo">
           <svg aria-hidden="true">
             <use href="#cup" />
@@ -58,85 +88,65 @@ export function PosLogin({ googleConfigured, errorCode }: PosLoginProps) {
         </span>
         <h1>Masuk POS Kopi Kami</h1>
         <small style={{ color: "var(--mu)" }}>
-          Pilih peran tugasmu, lalu masuk menggunakan akun Google.
+          Masuk menggunakan akun staf Kasir atau Barista.
         </small>
 
-        <fieldset className="pos-sg">
-          <legend className="sr-only">Pilih peran</legend>
-          <label
-            className={`pos-so ${role === "kasir" ? "active" : ""}`}
-            onClick={() => setRole("kasir")}
-          >
-            <input
-              type="radio"
-              name="role"
-              checked={role === "kasir"}
-              onChange={() => setRole("kasir")}
-              style={{ position: "absolute", opacity: 0 }}
-            />
-            <span className="pos-av">K</span>
-            <span style={{ flex: 1, fontWeight: 700 }}>Kasir</span>
-            <span className="pos-pill n">Pembayaran &amp; Struk</span>
-          </label>
+        <label className="pos-f">
+          Email
+          <input
+            className="kk-input"
+            type="email"
+            autoComplete="username"
+            placeholder="rina@kopikami.id"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
+        </label>
 
-          <label
-            className={`pos-so ${role === "barista" ? "active" : ""}`}
-            onClick={() => setRole("barista")}
-          >
-            <input
-              type="radio"
-              name="role"
-              checked={role === "barista"}
-              onChange={() => setRole("barista")}
-              style={{ position: "absolute", opacity: 0 }}
-            />
-            <span className="pos-av">B</span>
-            <span style={{ flex: 1, fontWeight: 700 }}>Barista</span>
-            <span className="pos-pill n">Racik &amp; Stok</span>
-          </label>
-        </fieldset>
+        <label className="pos-f">
+          Password
+          <input
+            className="kk-input"
+            type="password"
+            autoComplete="current-password"
+            placeholder="Masukkan password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        </label>
 
         {error && (
-          <p style={{ color: "var(--late)", fontSize: "14px", margin: "8px 0 0" }} role="alert">
+          <p
+            style={{ color: "var(--late)", fontSize: "14px", margin: "8px 0 0" }}
+            role="alert"
+          >
             {error}
           </p>
         )}
 
-        {googleConfigured ? (
-          <a
-            href={`/api/auth/google?role=${role}`}
-            className="pos-google-btn"
-          >
-            <GoogleIcon />
-            <span>Masuk dengan Google</span>
-          </a>
-        ) : (
-          <>
-            <button
-              type="button"
-              className="pos-google-btn"
-              disabled={loading}
-              onClick={handleDemoGoogle}
-            >
-              <GoogleIcon />
-              <span>
-                {loading
-                  ? "Masuk…"
-                  : `Masuk dengan Google (Mode Demo ${role === "kasir" ? "Kasir" : "Barista"})`}
-              </span>
-            </button>
-            <p style={{ margin: "10px 0 0", fontSize: "12px", color: "var(--mu)" }}>
-              Untuk OAuth Google produksi, tambahkan <code>GOOGLE_CLIENT_ID</code> dan{" "}
-              <code>GOOGLE_CLIENT_SECRET</code> di <code>.env</code>.
-            </p>
-          </>
-        )}
+        <button
+          type="submit"
+          className="pos-btn pri pos-full"
+          disabled={loading}
+        >
+          {loading ? "Memeriksa…" : "Masuk"}
+        </button>
 
-        <p style={{ margin: "16px 0 0", fontSize: "13px", color: "var(--mu)" }}>
-          <b>Kasir</b>: konfirmasi pembayaran, pesan di kasir, pembatalan, dan struk.{" "}
-          <b>Barista</b>: membuat pesanan yang sudah dibayar dan mengatur stok bahan, tanpa akses ke data pembayaran.
-        </p>
-      </div>
+        <div className="pos-div">
+          <span>atau</span>
+        </div>
+
+        <button
+          type="button"
+          className="pos-google-btn"
+          style={{ marginTop: 0 }}
+          disabled={loading}
+          onClick={handleGoogleLogin}
+        >
+          <GoogleIcon />
+          <span>Masuk menggunakan Google</span>
+        </button>
+      </form>
     </div>
   );
 }

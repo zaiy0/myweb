@@ -1,5 +1,8 @@
+import { setAdminSession } from "@/lib/adminAuth";
 import {
   consumeOAuthState,
+  isAdminOAuthRole,
+  resolveAdminRoleForEmail,
   resolveRoleForEmail,
   ROLE_PERMISSIONS,
   setPosSession,
@@ -25,13 +28,20 @@ export async function GET(request: Request) {
   const state = url.searchParams.get("state");
   const error = url.searchParams.get("error");
 
+  const requestedRole = await consumeOAuthState(state);
+  const isAdmin = Boolean(requestedRole && isAdminOAuthRole(requestedRole));
+  const basePath = isAdmin ? "/admin/dashboard" : "/pos";
+
   if (error || !code) {
-    return NextResponse.redirect(new URL("/pos?error=oauth_cancelled", url.origin));
+    return NextResponse.redirect(
+      new URL(`${basePath}?error=oauth_cancelled`, url.origin),
+    );
   }
 
-  const requestedRole = await consumeOAuthState(state);
   if (!requestedRole) {
-    return NextResponse.redirect(new URL("/pos?error=invalid_state", url.origin));
+    return NextResponse.redirect(
+      new URL("/pos?error=invalid_state", url.origin),
+    );
   }
 
   const redirectUri =
@@ -53,7 +63,9 @@ export async function GET(request: Request) {
 
     const tokens = (await tokenRes.json()) as GoogleTokenResponse;
     if (!tokenRes.ok || !tokens.access_token) {
-      return NextResponse.redirect(new URL("/pos?error=token_exchange_failed", url.origin));
+      return NextResponse.redirect(
+        new URL(`${basePath}?error=token_exchange_failed`, url.origin),
+      );
     }
 
     const userRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
@@ -62,7 +74,26 @@ export async function GET(request: Request) {
     const profile = (await userRes.json()) as GoogleUserInfo;
 
     if (!userRes.ok || !profile.email) {
-      return NextResponse.redirect(new URL("/pos?error=userinfo_failed", url.origin));
+      return NextResponse.redirect(
+        new URL(`${basePath}?error=userinfo_failed`, url.origin),
+      );
+    }
+
+    if (isAdminOAuthRole(requestedRole)) {
+      const adminRole = resolveAdminRoleForEmail(profile.email, requestedRole);
+      if (!adminRole) {
+        return NextResponse.redirect(
+          new URL("/admin/dashboard?error=email_not_authorized", url.origin),
+        );
+      }
+      await setAdminSession({
+        user_id: profile.sub ?? profile.email,
+        name: profile.name ?? profile.email.split("@")[0] ?? "Owner",
+        email: profile.email,
+        role: adminRole,
+        logged_in_at: new Date().toISOString(),
+      });
+      return NextResponse.redirect(new URL("/admin/dashboard", url.origin));
     }
 
     const role = resolveRoleForEmail(profile.email, requestedRole);
@@ -83,6 +114,8 @@ export async function GET(request: Request) {
 
     return NextResponse.redirect(new URL("/pos", url.origin));
   } catch {
-    return NextResponse.redirect(new URL("/pos?error=oauth_error", url.origin));
+    return NextResponse.redirect(
+      new URL(`${basePath}?error=oauth_error`, url.origin),
+    );
   }
 }
