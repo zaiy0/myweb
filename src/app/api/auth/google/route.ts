@@ -1,19 +1,29 @@
 import {
   createOAuthState,
+  isAdminOAuthRole,
   isGoogleOAuthConfigured,
-  type PosRole,
+  type OAuthRole,
 } from "@/lib/googleAuth";
 import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
 
+function parseRequestedRole(raw: string | null): OAuthRole {
+  if (raw === "barista" || raw === "owner" || raw === "head_barista") {
+    return raw;
+  }
+  return "kasir";
+}
+
 export async function GET(request: Request) {
   const url = new URL(request.url);
-  const requested = url.searchParams.get("role");
-  const role: PosRole = requested === "barista" ? "barista" : "kasir";
+  const role = parseRequestedRole(url.searchParams.get("role"));
+  const fallbackPath = isAdminOAuthRole(role) ? "/admin/dashboard" : "/pos";
 
   if (!isGoogleOAuthConfigured()) {
-    return NextResponse.redirect(new URL("/pos?error=google_not_configured", url.origin));
+    return NextResponse.redirect(
+      new URL(`${fallbackPath}?error=google_not_configured`, url.origin),
+    );
   }
 
   const state = await createOAuthState(role);

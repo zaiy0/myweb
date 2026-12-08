@@ -1,8 +1,15 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import type { AdminRole } from "@/lib/adminAuth";
 import type { StaffRole } from "@/types/api";
 import { cookies } from "next/headers";
 
 export type PosRole = Extract<StaffRole, "kasir" | "barista">;
+export type AdminOAuthRole = Extract<AdminRole, "owner" | "head_barista">;
+export type OAuthRole = PosRole | AdminOAuthRole;
+
+export function isAdminOAuthRole(role: string): role is AdminOAuthRole {
+  return role === "owner" || role === "head_barista";
+}
 
 export interface PosSession {
   employee_id: string;
@@ -118,7 +125,36 @@ export function resolveRoleForEmail(
   return requestedRole;
 }
 
-export async function createOAuthState(role: PosRole): Promise<string> {
+/**
+ * Menentukan peran Admin (Owner / Head Barista) berdasarkan whitelist email.
+ * Jika ADMIN_OWNER_EMAILS / ADMIN_HEAD_BARISTA_EMAILS diatur (atau di production),
+ * email yang tidak terdaftar ditolak (null).
+ */
+export function resolveAdminRoleForEmail(
+  email: string,
+  requestedRole: AdminOAuthRole,
+): AdminOAuthRole | null {
+  const normalized = email.trim().toLowerCase();
+  const ownerList = (process.env.ADMIN_OWNER_EMAILS ?? "")
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  const headList = (process.env.ADMIN_HEAD_BARISTA_EMAILS ?? "")
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+
+  if (ownerList.includes(normalized)) return "owner";
+  if (headList.includes(normalized)) return "head_barista";
+
+  const hasWhitelist = ownerList.length > 0 || headList.length > 0;
+  if (hasWhitelist || process.env.NODE_ENV === "production") {
+    return null;
+  }
+  return requestedRole;
+}
+
+export async function createOAuthState(role: OAuthRole): Promise<string> {
   const nonce = randomBytes(16).toString("base64url");
   const value = `${nonce}:${role}`;
   (await cookies()).set(STATE_COOKIE, value, {
@@ -133,7 +169,7 @@ export async function createOAuthState(role: PosRole): Promise<string> {
 
 export async function consumeOAuthState(
   returnedState: string | null,
-): Promise<PosRole | null> {
+): Promise<OAuthRole | null> {
   const store = await cookies();
   const saved = store.get(STATE_COOKIE)?.value;
   store.delete(STATE_COOKIE);
@@ -141,7 +177,15 @@ export async function consumeOAuthState(
     return null;
   }
   const role = saved.split(":")[1];
-  return role === "barista" ? "barista" : "kasir";
+  if (
+    role === "barista" ||
+    role === "kasir" ||
+    role === "owner" ||
+    role === "head_barista"
+  ) {
+    return role;
+  }
+  return null;
 }
 
 export async function setPosSession(

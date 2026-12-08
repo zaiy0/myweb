@@ -105,6 +105,34 @@
   margin: 12px 0 4px;
 }
 
+.pos-f {
+  display: block;
+  font-weight: 700;
+  margin-top: 12px;
+}
+
+.pos-f .kk-input {
+  margin-top: 6px;
+  font-weight: 400;
+}
+
+.pos-div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 16px 0 12px;
+  color: var(--mu);
+  font-size: 12px;
+}
+
+.pos-div::before,
+.pos-div::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
 .pos-logo {
   width: 40px;
   height: 40px;
