@@ -1,5 +1,6 @@
 import {
   boolean,
+  doublePrecision,
   index,
   integer,
   jsonb,
@@ -34,6 +35,10 @@ export const products = pgTable("products", {
   imageUrl: text("image_url"),
   isFeatured: boolean("is_featured").notNull().default(false),
   isAvailable: boolean("is_available").notNull().default(true),
+  isPromo: boolean("is_promo").notNull().default(false),
+  discountPercent: integer("discount_percent").notNull().default(0),
+  costPrice: integer("cost_price").notNull().default(0),
+  deletedAt: timestamp("deleted_at", { withTimezone: true }),
 });
 
 export const optionGroups = pgTable("option_groups", {
@@ -137,6 +142,7 @@ export const orderItems = pgTable(
     productName: text("product_name").notNull(),
     qty: integer("qty").notNull(),
     unitPrice: integer("unit_price").notNull(),
+    costSnapshot: integer("cost_snapshot").notNull().default(0),
     lineTotal: integer("line_total").notNull(),
     optionsJson: jsonb("options_json")
       .$type<OrderItemOptionJson[]>()
@@ -145,4 +151,81 @@ export const orderItems = pgTable(
     note: text("note").notNull().default(""),
   },
   (table) => [index("idx_order_items_order").on(table.orderId)],
+);
+
+export const staffUsers = pgTable("staff_users", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  name: text("name").notNull(),
+  email: text("email").notNull().unique(),
+  role: text("role").$type<"owner" | "head_barista" | "barista">().notNull(),
+  isActive: boolean("is_active").notNull().default(true),
+  passwordHash: text("password_hash").notNull(),
+  pinHash: text("pin_hash").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+export const ingredients = pgTable("ingredients", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  key: text("key").notNull().unique(),
+  name: text("name").notNull(),
+  unit: text("unit").notNull(),
+  costPerUnit: doublePrecision("cost_per_unit").notNull().default(0),
+  currentStock: doublePrecision("current_stock").notNull().default(0),
+  minStock: doublePrecision("min_stock").notNull().default(0),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+export const productRecipes = pgTable(
+  "product_recipes",
+  {
+    productId: uuid("product_id")
+      .notNull()
+      .references(() => products.id, { onDelete: "cascade" }),
+    ingredientId: uuid("ingredient_id")
+      .notNull()
+      .references(() => ingredients.id, { onDelete: "cascade" }),
+    qty: doublePrecision("qty").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.productId, table.ingredientId] })],
+);
+
+export const shifts = pgTable(
+  "shifts",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    cashierName: text("cashier_name").notNull(),
+    openedAt: timestamp("opened_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+    openingCash: integer("opening_cash").notNull().default(0),
+    expectedCash: integer("expected_cash").notNull().default(0),
+    physicalCash: integer("physical_cash"),
+  },
+  (table) => [index("idx_shifts_opened_at").on(table.openedAt)],
+);
+
+export const wasteLogs = pgTable(
+  "waste_logs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ingredientId: uuid("ingredient_id")
+      .notNull()
+      .references(() => ingredients.id),
+    qty: doublePrecision("qty").notNull(),
+    reason: text("reason").notNull(),
+    reportedBy: text("reported_by").notNull(),
+    status: text("status")
+      .$type<"pending" | "approved" | "rejected">()
+      .notNull()
+      .default("pending"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [index("idx_waste_logs_status").on(table.status)],
 );

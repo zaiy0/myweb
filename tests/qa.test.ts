@@ -12,6 +12,7 @@ import {
   startStaffOrder,
 } from "../src/services/posService";
 import { getSharedStore, resetSharedStoreForTest } from "../src/services/posStore";
+import { getV1Menu } from "../src/services/v1MenuService";
 import { createV1Order, getV1OrderStatus } from "../src/services/v1OrderService";
 import type { AdminSession } from "../src/lib/adminAuth";
 import {
@@ -20,13 +21,22 @@ import {
   createAdminProduct,
   createAdminUser,
   getAdminDashboard,
+  getAdminShiftsReport,
+  listAdminInventory,
   listAdminProducts,
   listAdminUsers,
   reviewAdminWaste,
   softDeleteAdminProduct,
   updateAdminIngredient,
 } from "../src/services/adminService";
-import { getAdminStore, resetAdminStoreForTest } from "../src/services/adminStore";
+import { resetAdminStoreForTest } from "../src/services/adminStore";
+import {
+  closePosShift,
+  getActivePosShift,
+  openPosShift,
+  reportPosWaste,
+  verifySupervisorPin,
+} from "../src/services/posShiftService";
 
 const kasirSession: PosSession = {
   employee_id: "emp-kasir",
@@ -265,7 +275,10 @@ describe("Admin Control Center Suite", () => {
     );
   });
 
-  it("melakukan Soft Delete menu dan menghitung ulang HPP otomatis saat harga bahan berubah", () => {
+  it("melakukan Soft Delete menu dan menghitung ulang HPP otomatis saat harga bahan berubah", async () => {
+    const coffee = getSharedStore().ingredients.find((i) => i.key === "ko")!;
+    const milk = getSharedStore().ingredients.find((i) => i.key === "su")!;
+
     const created = createAdminProduct(ownerSession, {
       name: "Kopi Susu Oat",
       category: "Kopi",
@@ -275,34 +288,44 @@ describe("Admin Control Center Suite", () => {
       is_promo: true,
       discount_percent: 10,
       recipe: [
-        { ingredient_id: "i1", qty: 18 }, // 18 * 260 = 4680
-        { ingredient_id: "i2", qty: 150 }, // 150 * 18 = 2700
+        { ingredient_id: coffee.id, qty: 18 }, // 18 * 260 = 4680
+        { ingredient_id: milk.id, qty: 150 }, // 150 * 18 = 2700
       ],
     });
     assert.equal(created.cost_price, 7380);
 
-    // Ubah harga Susu UHT (i2) dari 18 -> 20 -> HPP naik 150 * 2 = 300
-    const upd = updateAdminIngredient(ownerSession, "i2", {
-      name: "Susu UHT",
-      unit: "ml",
+    // Menu baru & harga promo langsung muncul di Web Pembeli & POS (/api/v1/menu)
+    const menuAfterCreate = await getV1Menu();
+    const liveMenu = menuAfterCreate.products.find((p) => p.id === created.id);
+    assert.ok(liveMenu);
+    assert.equal(liveMenu.base_price, 22500); // 25000 diskon 10%
+
+    // Ubah harga Susu segar dari 18 -> 20 -> HPP naik 150 * 2 = 300
+    const upd = updateAdminIngredient(ownerSession, milk.id, {
+      name: milk.name,
+      unit: milk.unit,
       cost_per_unit: 20,
-      min_stock: 4000,
+      min_stock: milk.low_threshold,
     });
     assert.ok(upd.recalculated_products >= 1);
-    const refreshed = getAdminStore().products.find((p) => p.id === created.id)!;
+    const refreshed = getSharedStore().products.find((p) => p.id === created.id)!;
     assert.equal(refreshed.cost_price, 7680);
 
-    // Soft delete: hilang dari list aktif, tapi tetap ada di store dengan deleted_at
+    // Soft delete: hilang dari list aktif & Web Pembeli, tapi tetap ada di store dengan deleted_at
     const del = softDeleteAdminProduct(ownerSession, created.id);
     assert.ok(del.deleted_at);
     assert.equal(
       listAdminProducts(ownerSession).products.some((p) => p.id === created.id),
       false,
     );
-    assert.ok(getAdminStore().products.find((p) => p.id === created.id)?.deleted_at);
+    assert.equal(
+      (await getV1Menu()).products.some((p) => p.id === created.id),
+      false,
+    );
+    assert.ok(getSharedStore().products.find((p) => p.id === created.id)?.deleted_at);
   });
 
-  it("menjaga RBAC /users khusus Owner, validasi PIN 6 digit, dan persetujuan waste", () => {
+  it("menjaga RBAC /users khusus Owner, validasi PIN 6 digit, dan integrasi stok lintas POS & Admin", async () => {
     assert.throws(
       () => listAdminUsers(headSession),
       (err: { status?: number }) => err.status === 403,
@@ -330,26 +353,90 @@ describe("Admin Control Center Suite", () => {
     });
     assert.equal(user.role, "head_barista");
 
-    // Setujui waste pending (w1: 500 ml susu) -> stok susu berkurang 500
-    const before = getAdminStore().ingredients.find((i) => i.id === "i2")!.current_stock;
+    // Setujui waste pending (w1: 500 ml susu) -> stok susu di shared store berkurang 500
+    const milk = getSharedStore().ingredients.find((i) => i.key === "su")!;
+    const before = milk.quantity;
     reviewAdminWaste(ownerSession, "w1", { status: "approved" });
-    const after = getAdminStore().ingredients.find((i) => i.id === "i2")!.current_stock;
-    assert.equal(before - after, 500);
+    assert.equal(before - milk.quantity, 500);
 
-    // Restock menambah stok
+    // Restock di Admin langsung menambah stok yang dipakai POS & Web Pembeli
     adjustAdminIngredient(ownerSession, {
-      ingredient_id: "i2",
+      ingredient_id: milk.id,
       type: "restock",
       qty: 1000,
     });
+    assert.equal(milk.quantity, before + 500);
     assert.equal(
-      getAdminStore().ingredients.find((i) => i.id === "i2")!.current_stock,
-      after + 1000,
+      listAdminInventory(ownerSession).ingredients.find((i) => i.id === milk.id)
+        ?.current_stock,
+      before + 500,
     );
 
-    // Dashboard mengembalikan 4 KPI & 7 hari grafik
-    const dash = getAdminDashboard(ownerSession);
-    assert.equal(dash.sales_7_days.length, 7);
-    assert.ok(dash.today_revenue >= 0);
+    // Pesanan baru dari Web Pembeli langsung terhitung di Dashboard Admin
+    const dashBefore = getAdminDashboard(ownerSession);
+    await createV1Order({
+      customer_name: "Pembeli Integrasi",
+      customer_phone: "081299990000",
+      order_type: "pickup",
+      payment_method: "qris",
+      items: [
+        {
+          product_id: IDS.p1,
+          qty: 1,
+          option_item_ids: [IDS.optPanas, IDS.optNormal],
+        },
+      ],
+    });
+    const dashAfter = getAdminDashboard(ownerSession);
+    assert.equal(dashAfter.today_transactions, dashBefore.today_transactions + 1);
+    assert.equal(dashAfter.today_revenue, dashBefore.today_revenue + 18000);
+    assert.equal(dashAfter.sales_7_days.length, 7);
+  });
+
+  it("menjalankan integrasi Open Shift, Blind Close, Lapor Waste POS -> Admin, dan PIN 6 digit Void", async () => {
+    // 1. Open Shift kasir -> muncul di POS & Admin Reports
+    const opened = openPosShift(kasirSession, { opening_cash: 300_000 });
+    assert.equal(getActivePosShift(kasirSession)?.id, opened.id);
+
+    // 2. Blind Close: response ke kasir tidak memuat expected_cash / diff
+    const closed = closePosShift(kasirSession, { physical_cash: 295_000 });
+    assert.equal(getActivePosShift(kasirSession), null);
+    assert.equal("expected_cash" in closed, false);
+    assert.equal("diff" in closed, false);
+
+    // Admin melihat audit shift lengkap dengan selisih minus (-5000)
+    const shiftAudit = getAdminShiftsReport(ownerSession, "today");
+    const audited = shiftAudit.shifts.find((s) => s.id === opened.id);
+    assert.ok(audited);
+    assert.equal(audited.diff, -5000);
+
+    // 3. Barista melapor waste di POS -> status pending di Admin Inventory -> approve kurangi stok
+    const coffee = getSharedStore().ingredients.find((i) => i.key === "ko")!;
+    const coffeeBefore = coffee.quantity;
+    const reported = reportPosWaste(baristaSession, {
+      ingredient_id: coffee.id,
+      qty: 100,
+      reason: "Tumpah saat grinding",
+    });
+    assert.equal(reported.status, "pending");
+    assert.equal(coffee.quantity, coffeeBefore); // belum berkurang sebelum disetujui
+
+    reviewAdminWaste(ownerSession, reported.id, { status: "approved" });
+    assert.equal(coffee.quantity, coffeeBefore - 100);
+
+    // 4. Verifikasi PIN 6 digit Head Barista (246810) diterima, PIN Barista (135790) ditolak
+    const auth = verifySupervisorPin("246810");
+    assert.equal(auth.role, "head_barista");
+    assert.throws(
+      () => verifySupervisorPin("135790"),
+      (err: { status?: number }) => err.status === 403,
+    );
+
+    // 5. Best Seller terekspos di /api/v1/menu
+    const menu = await getV1Menu();
+    const ksga = menu.products.find((p) => p.id === IDS.p1) as
+      | (typeof menu.products)[number] & { is_best_seller?: boolean }
+      | undefined;
+    assert.equal(ksga?.is_best_seller, true);
   });
 });

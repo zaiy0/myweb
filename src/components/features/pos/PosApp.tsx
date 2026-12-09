@@ -9,7 +9,13 @@ import {
   ReceiptDialog,
   WalkInOrderDialog,
 } from "@/components/features/pos/PosDialogs";
+import {
+  BlindCloseDialog,
+  OpenShiftDialog,
+  ReportWasteDialog,
+} from "@/components/features/pos/dialogs/ShiftDialogs";
 import { StockView } from "@/components/features/pos/StockView";
+import type { PosActiveShiftView } from "@/services/posShiftService";
 import {
   formatHM,
   type StaffOrderView,
@@ -34,7 +40,10 @@ type ModalState =
   | { type: "receipt"; order: StaffOrderView }
   | { type: "walkin" }
   | { type: "adjust"; ingredient: ApiSchemas["Ingredient"] }
-  | { type: "new-ingredient" };
+  | { type: "new-ingredient" }
+  | { type: "open-shift" }
+  | { type: "close-shift" }
+  | { type: "waste" };
 
 export function PosApp({ session, initialMenu }: PosAppProps) {
   const router = useRouter();
@@ -42,6 +51,7 @@ export function PosApp({ session, initialMenu }: PosAppProps) {
   const [orders, setOrders] = useState<StaffOrderView[]>([]);
   const [stock, setStock] = useState<StockSnapshot | null>(null);
   const [menu, setMenu] = useState<ApiSchemas["MenuResponse"]>(initialMenu);
+  const [activeShift, setActiveShift] = useState<PosActiveShiftView | null>(null);
   const [modal, setModal] = useState<ModalState>({ type: "none" });
   const [toast, setToast] = useState("");
 
@@ -57,10 +67,11 @@ export function PosApp({ session, initialMenu }: PosAppProps) {
 
   const refreshAll = useCallback(async () => {
     try {
-      const [ordRes, stkRes, menuRes] = await Promise.all([
+      const [ordRes, stkRes, menuRes, shiftRes] = await Promise.all([
         fetch("/api/v1/staff/orders", { cache: "no-store" }),
         fetch("/api/v1/stock/ingredients", { cache: "no-store" }),
         fetch("/api/v1/menu", { cache: "no-store" }),
+        fetch("/api/v1/staff/shifts/active", { cache: "no-store" }),
       ]);
       if (ordRes.status === 401) {
         router.refresh();
@@ -75,6 +86,10 @@ export function PosApp({ session, initialMenu }: PosAppProps) {
       }
       if (menuRes.ok) {
         setMenu((await menuRes.json()) as ApiSchemas["MenuResponse"]);
+      }
+      if (shiftRes.ok) {
+        const sd = (await shiftRes.json()) as { shift: PosActiveShiftView | null };
+        setActiveShift(sd.shift);
       }
     } catch {
       // ignore transient network error
@@ -167,8 +182,36 @@ export function PosApp({ session, initialMenu }: PosAppProps) {
         </div>
 
         <div className="pos-tr">
+          {session.role === "kasir" &&
+            (activeShift ? (
+              <button
+                type="button"
+                className="pos-btn warn"
+                onClick={() => setModal({ type: "close-shift" })}
+              >
+                Tutup Shift (Blind Close)
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="pos-btn pri"
+                onClick={() => setModal({ type: "open-shift" })}
+              >
+                Buka Shift
+              </button>
+            ))}
+          <button
+            type="button"
+            className="pos-btn out"
+            onClick={() => setModal({ type: "waste" })}
+          >
+            Lapor Waste
+          </button>
           <Link href="/" className="pos-btn out" style={{ textDecoration: "none" }}>
             Web Pembeli
+          </Link>
+          <Link href="/admin" className="pos-btn out" style={{ textDecoration: "none" }}>
+            Admin
           </Link>
           <button
             type="button"
@@ -332,13 +375,17 @@ export function PosApp({ session, initialMenu }: PosAppProps) {
         <CancelOrderDialog
           order={modal.order}
           onClose={() => setModal({ type: "none" })}
-          onSubmit={async (reason, note) => {
+          onSubmit={async (reason, note, supervisorPin) => {
             const res = await fetch(
               `/api/v1/staff/orders/${modal.order.order_no}/cancel`,
               {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ reason, note }),
+                body: JSON.stringify({
+                  reason,
+                  note,
+                  ...(supervisorPin ? { supervisor_pin: supervisorPin } : {}),
+                }),
               },
             );
             const data = await res.json();
@@ -411,6 +458,71 @@ export function PosApp({ session, initialMenu }: PosAppProps) {
               throw new Error(data.error?.message ?? "Gagal menambah bahan.");
             }
             showToast(`Bahan baru ditambahkan: ${payload.name}.`);
+            setModal({ type: "none" });
+            refreshAll();
+          }}
+        />
+      )}
+
+      {modal.type === "open-shift" && (
+        <OpenShiftDialog
+          onClose={() => setModal({ type: "none" })}
+          onSubmit={async (openingCash) => {
+            const res = await fetch("/api/v1/staff/shifts/open", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ opening_cash: openingCash }),
+            });
+            const data = await res.json();
+            if (!res.ok) {
+              showToast(data.error?.message ?? "Gagal membuka shift.");
+              return;
+            }
+            showToast("Shift kasir dibuka. Selamat bekerja!");
+            setModal({ type: "none" });
+            refreshAll();
+          }}
+        />
+      )}
+
+      {modal.type === "close-shift" && activeShift && (
+        <BlindCloseDialog
+          openedAt={activeShift.opened_at}
+          onClose={() => setModal({ type: "none" })}
+          onSubmit={async (physicalCash) => {
+            const res = await fetch("/api/v1/staff/shifts/close", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ physical_cash: physicalCash }),
+            });
+            const data = await res.json();
+            if (!res.ok) {
+              showToast(data.error?.message ?? "Gagal menutup shift.");
+              return;
+            }
+            showToast(data.message ?? "Shift ditutup (Blind Close).");
+            setModal({ type: "none" });
+            refreshAll();
+          }}
+        />
+      )}
+
+      {modal.type === "waste" && stock && (
+        <ReportWasteDialog
+          ingredients={stock.ingredients}
+          onClose={() => setModal({ type: "none" })}
+          onSubmit={async (payload) => {
+            const res = await fetch("/api/v1/staff/waste", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(payload),
+            });
+            const data = await res.json();
+            if (!res.ok) {
+              showToast(data.error?.message ?? "Gagal mengirim laporan waste.");
+              return;
+            }
+            showToast("Laporan waste dikirim ke Admin untuk persetujuan.");
             setModal({ type: "none" });
             refreshAll();
           }}

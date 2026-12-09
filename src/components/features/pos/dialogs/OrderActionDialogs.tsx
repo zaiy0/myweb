@@ -88,14 +88,22 @@ export function CancelOrderDialog({
 }: {
   order: StaffOrderView;
   onClose: () => void;
-  onSubmit: (reason: string, note?: string) => Promise<void>;
+  onSubmit: (
+    reason: string,
+    note?: string,
+    supervisorPin?: string,
+  ) => Promise<void>;
 }) {
   const [reason, setReason] = useState("");
   const [customNote, setCustomNote] = useState("");
+  const [pin, setPin] = useState("");
   const [busy, setBusy] = useState(false);
 
   const isPaid = order.status !== "pending_payment";
-  const valid = Boolean(reason && (reason !== "Lainnya" || customNote.trim()));
+  const pinValid = !isPaid || /^\d{6}$/.test(pin);
+  const valid = Boolean(
+    reason && (reason !== "Lainnya" || customNote.trim()) && pinValid,
+  );
 
   const handleCancel = async () => {
     setBusy(true);
@@ -103,6 +111,7 @@ export function CancelOrderDialog({
       await onSubmit(
         reason === "Lainnya" ? customNote.trim() : reason,
         customNote.trim() || undefined,
+        isPaid ? pin : undefined,
       );
     } finally {
       setBusy(false);
@@ -152,6 +161,21 @@ export function CancelOrderDialog({
             maxLength={80}
             value={customNote}
             onChange={(e) => setCustomNote(e.target.value)}
+          />
+        </label>
+      )}
+
+      {isPaid && (
+        <label style={{ display: "block", fontWeight: 700, marginTop: "12px" }}>
+          PIN Otorisasi Head Barista / Owner (6 digit)
+          <input
+            className="kk-input"
+            type="password"
+            inputMode="numeric"
+            maxLength={6}
+            placeholder="Masukkan 6 digit PIN"
+            value={pin}
+            onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
           />
         </label>
       )}

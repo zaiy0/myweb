@@ -191,38 +191,6 @@
   margin: 8px 0 0;
 }
 
-.adm-sg {
-  display: grid;
-  gap: 8px;
-  margin: 16px 0 12px;
-  border: 0;
-  padding: 0;
-}
-
-.adm-so {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  border: 1px solid var(--line);
-  background: var(--fld);
-  border-radius: 14px;
-  padding: 9px 12px;
-  cursor: pointer;
-}
-
-.adm-so input {
-  position: absolute;
-  opacity: 0;
-  inset: 0;
-  cursor: pointer;
-}
-
-.adm-so.active {
-  border: 2px solid var(--ac);
-  padding: 8px 11px;
-}
-
 .adm-google-btn {
   width: 100%;
   display: flex;
