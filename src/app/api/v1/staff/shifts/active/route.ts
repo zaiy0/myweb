@@ -1,13 +1,14 @@
-import { handleV1Error } from "@/lib/apiResponse";
-import { getPosSession } from "@/lib/googleAuth";
-import { getActivePosShift } from "@/services/posShiftService";
-import { NextResponse } from "next/server";
+import { apiSuccess, handleApiError } from "@/server/lib/apiResponse";
+import { getPosSession } from "@/server/lib/auth";
+import { hydrateFromDatabase } from "@/server/repositories/dbPersistence";
+import { getActivePosShift } from "@/server/services/web-pos/posShiftService";
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
-    const session = await getPosSession();
-    return NextResponse.json({ shift: getActivePosShift(session) });
+    await hydrateFromDatabase();
+    const shift = getActivePosShift(await getPosSession(request));
+    return apiSuccess({ shift });
   } catch (error) {
-    return handleV1Error(error);
+    return handleApiError(error);
   }
 }

@@ -1,7 +1,8 @@
-import { clearPosSession } from "@/lib/googleAuth";
-import { NextResponse } from "next/server";
+import { apiSuccess } from "@/server/lib/apiResponse";
+import { clearAdminSession, clearPosSession } from "@/server/lib/auth";
 
 export async function POST() {
   await clearPosSession();
-  return new NextResponse(null, { status: 204 });
+  await clearAdminSession();
+  return apiSuccess({ ok: true });
 }

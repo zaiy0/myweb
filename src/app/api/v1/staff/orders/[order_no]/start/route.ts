@@ -1,18 +1,19 @@
-import { handleV1Error } from "@/lib/apiResponse";
-import { getPosSession } from "@/lib/googleAuth";
-import { startStaffOrder } from "@/services/posService";
-import { NextResponse } from "next/server";
+import { apiSuccess, handleApiError } from "@/server/lib/apiResponse";
+import { getPosSession } from "@/server/lib/auth";
+import { hydrateFromDatabase } from "@/server/repositories/dbPersistence";
+import { startStaffOrder } from "@/server/services/web-pos/posOrderService";
 
 export async function POST(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ order_no: string }> },
 ) {
   try {
-    const session = await getPosSession();
+    await hydrateFromDatabase();
     const { order_no } = await context.params;
-    const order = await startStaffOrder(session, order_no);
-    return NextResponse.json(order);
+    return apiSuccess(
+      await startStaffOrder(await getPosSession(request), order_no),
+    );
   } catch (error) {
-    return handleV1Error(error);
+    return handleApiError(error);
   }
 }

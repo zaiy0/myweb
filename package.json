@@ -1,19 +1,19 @@
 {
   "name": "kopi-kami",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "format": "prettier --write .",
-    "db:migrate": "tsx --env-file=.env scripts/migrate.ts",
+    "format": "prettier --write \"src/**/*.{ts,tsx,css}\" \"tests/**/*.ts\" \"docs/**/*.md\"",
+    "db:migrate": "tsx --env-file=.env src/server/db/migrate.ts",
     "db:push": "drizzle-kit push",
     "db:generate": "drizzle-kit generate",
     "db:studio": "drizzle-kit studio",
-    "db:seed": "tsx --env-file=.env scripts/seed.ts",
-    "api:types": "openapi-typescript kopi-kami-openapi.yaml -o src/types/openapi.generated.ts",
+    "db:seed": "tsx --env-file=.env src/server/db/seed.ts",
+    "api:types": "openapi-typescript contracts/openapi.yaml -o contracts/openapi.generated.ts",
     "test": "tsx --test tests/qa.test.ts"
   },
   "dependencies": {

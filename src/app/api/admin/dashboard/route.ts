@@ -1,13 +1,13 @@
-import { getAdminSession } from "@/lib/adminAuth";
-import { handleV1Error } from "@/lib/apiResponse";
-import { getAdminDashboard } from "@/services/adminService";
-import { NextResponse } from "next/server";
+import { apiSuccess, handleApiError } from "@/server/lib/apiResponse";
+import { getAdminSession } from "@/server/lib/auth";
+import { hydrateFromDatabase } from "@/server/repositories/dbPersistence";
+import { getAdminDashboard } from "@/server/services/web-admin/adminService";
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
-    const session = await getAdminSession();
-    return NextResponse.json(getAdminDashboard(session));
+    await hydrateFromDatabase();
+    return apiSuccess(getAdminDashboard(await getAdminSession(request)));
   } catch (error) {
-    return handleV1Error(error);
+    return handleApiError(error);
   }
 }

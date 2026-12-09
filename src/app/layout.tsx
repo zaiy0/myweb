@@ -1,5 +1,5 @@
-import { AppShell } from "@/components/features/layout/AppShell";
-import { IconSprite } from "@/components/ui/Icons";
+import { AppShell } from "@/components/web-pembeli/layout/AppShell";
+import { IconSprite } from "@/components/shared/Icons";
 import type { Metadata, Viewport } from "next";
 import { Bricolage_Grotesque, DM_Sans } from "next/font/google";
 import "./globals.css";

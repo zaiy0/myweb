@@ -1,19 +1,17 @@
-import { handleV1Error } from "@/lib/apiResponse";
-import { validateV1Promo } from "@/services/v1MenuService";
-import { NextResponse } from "next/server";
+import { apiSuccess, handleApiError } from "@/server/lib/apiResponse";
+import { checkRateLimit } from "@/server/middleware/rateLimit";
+import { validateV1Promo } from "@/server/services/web-pembeli/customerMenuService";
 import { z } from "zod";
 
-const promoSchema = z.object({
-  code: z.string(),
-  subtotal: z.number().int().min(0),
-});
-
 export async function POST(request: Request) {
+  const limited = checkRateLimit(request, "promo-validate", 30, 60_000);
+  if (limited) return limited;
   try {
-    const { code, subtotal } = promoSchema.parse(await request.json());
-    const result = await validateV1Promo(code, subtotal);
-    return NextResponse.json(result);
+    const body = z
+      .object({ code: z.string(), subtotal: z.number().min(0) })
+      .parse(await request.json());
+    return apiSuccess(await validateV1Promo(body.code, body.subtotal));
   } catch (error) {
-    return handleV1Error(error);
+    return handleApiError(error);
   }
 }

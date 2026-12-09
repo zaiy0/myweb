@@ -1,7 +1,7 @@
-import { clearAdminSession } from "@/lib/adminAuth";
-import { NextResponse } from "next/server";
+import { apiSuccess } from "@/server/lib/apiResponse";
+import { clearAdminSession } from "@/server/lib/auth";
 
 export async function POST() {
   await clearAdminSession();
-  return NextResponse.json({ ok: true });
+  return apiSuccess({ ok: true });
 }

@@ -1,13 +1,14 @@
-import { setAdminSession } from "@/lib/adminAuth";
-import { apiErrorResponse, handleV1Error } from "@/lib/apiResponse";
+import { env } from "@/server/config/env";
+import { apiError, apiSuccess, handleApiError } from "@/server/lib/apiResponse";
 import {
   isAdminOAuthRole,
   isGoogleOAuthConfigured,
   ROLE_PERMISSIONS,
+  setAdminSession,
   setPosSession,
   type OAuthRole,
-} from "@/lib/googleAuth";
-import { NextResponse } from "next/server";
+} from "@/server/lib/auth";
+import { checkRateLimit } from "@/server/middleware/rateLimit";
 import { z } from "zod";
 
 const demoSchema = z.object({
@@ -23,46 +24,46 @@ const DEFAULTS: Record<OAuthRole, { name: string; email: string }> = {
   head_barista: { name: "Tika Wulandari", email: "head@kopikami.id" },
 };
 
-/**
- * Fallback login demo lokal.
- * Diblokir total di production atau ketika Google OAuth sudah dikonfigurasi.
- */
 export async function POST(request: Request) {
-  if (process.env.NODE_ENV === "production" || isGoogleOAuthConfigured()) {
-    return apiErrorResponse(
+  if (env.isProduction || isGoogleOAuthConfigured()) {
+    return apiError(
       "forbidden",
       "Login demo dinonaktifkan. Gunakan Google OAuth.",
       403,
     );
   }
+  const limited = checkRateLimit(request, "demo-login", 20, 60_000);
+  if (limited) return limited;
 
   try {
     const body = demoSchema.parse(await request.json());
-    const preset = DEFAULTS[body.role];
+    const defaults = DEFAULTS[body.role];
+    const name = body.name ?? defaults.name;
+    const email = body.email ?? defaults.email;
 
     if (isAdminOAuthRole(body.role)) {
-      const adminSession = {
-        user_id: `demo-${body.role}`,
-        name: body.name || preset.name,
-        email: body.email || preset.email,
+      const session = {
+        user_id: `demo_${body.role}`,
+        name,
+        email,
         role: body.role,
         logged_in_at: new Date().toISOString(),
       };
-      await setAdminSession(adminSession);
-      return NextResponse.json(adminSession);
+      await setAdminSession(session);
+      return apiSuccess({ ok: true, user: session });
     }
 
     const session = {
-      employee_id: `demo-${body.role}`,
-      full_name: body.name || preset.name,
-      email: body.email || preset.email,
+      employee_id: `demo_${body.role}`,
+      full_name: name,
+      email,
       role: body.role,
       permissions: ROLE_PERMISSIONS[body.role],
       logged_in_at: new Date().toISOString(),
     };
     await setPosSession(session);
-    return NextResponse.json(session);
+    return apiSuccess({ ok: true, user: session });
   } catch (error) {
-    return handleV1Error(error);
+    return handleApiError(error);
   }
 }

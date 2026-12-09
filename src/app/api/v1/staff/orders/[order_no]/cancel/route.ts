@@ -1,34 +1,33 @@
-import { handleV1Error } from "@/lib/apiResponse";
-import { getPosSession } from "@/lib/googleAuth";
-import { cancelStaffOrder } from "@/services/posService";
-import { NextResponse } from "next/server";
+import { apiSuccess, handleApiError } from "@/server/lib/apiResponse";
+import { getPosSession } from "@/server/lib/auth";
+import { hydrateFromDatabase } from "@/server/repositories/dbPersistence";
+import { cancelStaffOrder } from "@/server/services/web-pos/posOrderService";
 import { z } from "zod";
-
-const cancelSchema = z.object({
-  reason: z.string().trim().min(1, "Pilih alasan pembatalan."),
-  note: z.string().trim().max(80).optional(),
-  supervisor_pin: z.string().trim().optional(),
-});
 
 export async function POST(
   request: Request,
   context: { params: Promise<{ order_no: string }> },
 ) {
   try {
-    const session = await getPosSession();
+    await hydrateFromDatabase();
     const { order_no } = await context.params;
-    const { reason, note, supervisor_pin } = cancelSchema.parse(
-      await request.json(),
+    const body = z
+      .object({
+        reason: z.string().trim().min(1),
+        note: z.string().trim().max(200).optional(),
+        supervisor_pin: z.string().trim().optional(),
+      })
+      .parse(await request.json());
+    return apiSuccess(
+      await cancelStaffOrder(
+        await getPosSession(request),
+        order_no,
+        body.reason,
+        body.note,
+        body.supervisor_pin,
+      ),
     );
-    const order = await cancelStaffOrder(
-      session,
-      order_no,
-      reason,
-      note,
-      supervisor_pin,
-    );
-    return NextResponse.json(order);
   } catch (error) {
-    return handleV1Error(error);
+    return handleApiError(error);
   }
 }

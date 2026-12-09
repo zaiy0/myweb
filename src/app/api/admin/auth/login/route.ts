@@ -1,15 +1,18 @@
-import { setAdminSession } from "@/lib/adminAuth";
-import { handleV1Error } from "@/lib/apiResponse";
-import { authenticateAdmin } from "@/services/adminService";
-import { NextResponse } from "next/server";
+import { apiSuccess, handleApiError } from "@/server/lib/apiResponse";
+import { setAdminSession } from "@/server/lib/auth";
+import { checkRateLimit } from "@/server/middleware/rateLimit";
+import { hydrateFromDatabase } from "@/server/repositories/dbPersistence";
+import { authenticateAdmin } from "@/server/services/web-admin/adminService";
 
 export async function POST(request: Request) {
+  const limited = checkRateLimit(request, "admin-login", 10, 60_000);
+  if (limited) return limited;
   try {
-    const body = await request.json();
-    const session = authenticateAdmin(body);
+    await hydrateFromDatabase();
+    const session = authenticateAdmin(await request.json());
     await setAdminSession(session);
-    return NextResponse.json({ user: session });
+    return apiSuccess({ ok: true, user: session });
   } catch (error) {
-    return handleV1Error(error);
+    return handleApiError(error);
   }
 }

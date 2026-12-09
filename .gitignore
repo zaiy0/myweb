@@ -2,6 +2,7 @@ node_modules
 .next
 .env
 .env.*
+!.env.example
 *.tsbuildinfo
 next-env.d.ts
 .brainstorm
@@ -12,3 +13,6 @@ API_CONTRACT.md
 tsconfig.tsbuildinfo
 kopi *
 issue *
+*.md
+!README.md
+!docs/*.md

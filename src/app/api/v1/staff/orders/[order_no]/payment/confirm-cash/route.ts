@@ -1,24 +1,23 @@
-import { handleV1Error } from "@/lib/apiResponse";
-import { getPosSession } from "@/lib/googleAuth";
-import { confirmCashPayment } from "@/services/posService";
-import { NextResponse } from "next/server";
+import { apiSuccess, handleApiError } from "@/server/lib/apiResponse";
+import { getPosSession } from "@/server/lib/auth";
+import { hydrateFromDatabase } from "@/server/repositories/dbPersistence";
+import { confirmCashPayment } from "@/server/services/web-pos/posOrderService";
 import { z } from "zod";
-
-const bodySchema = z.object({
-  cash_received: z.number().int().min(0),
-});
 
 export async function POST(
   request: Request,
   context: { params: Promise<{ order_no: string }> },
 ) {
   try {
-    const session = await getPosSession();
+    await hydrateFromDatabase();
     const { order_no } = await context.params;
-    const { cash_received } = bodySchema.parse(await request.json());
-    const order = await confirmCashPayment(session, order_no, cash_received);
-    return NextResponse.json(order);
+    const { cash_received } = z
+      .object({ cash_received: z.number().int().min(0) })
+      .parse(await request.json());
+    return apiSuccess(
+      await confirmCashPayment(await getPosSession(request), order_no, cash_received),
+    );
   } catch (error) {
-    return handleV1Error(error);
+    return handleApiError(error);
   }
 }

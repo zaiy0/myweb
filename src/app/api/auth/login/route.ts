@@ -1,70 +1,28 @@
-import { verifySecret } from "@/lib/adminAuth";
-import { ApiException, handleV1Error } from "@/lib/apiResponse";
-import {
-  ROLE_PERMISSIONS,
-  setPosSession,
-  type PosRole,
-} from "@/lib/googleAuth";
-import { getAdminStore } from "@/services/adminStore";
-import { NextResponse } from "next/server";
+import { apiError, apiSuccess, handleApiError } from "@/server/lib/apiResponse";
+import { ROLE_PERMISSIONS, safeCompare, setPosSession } from "@/server/lib/auth";
+import { checkRateLimit } from "@/server/middleware/rateLimit";
 import { z } from "zod";
 
-const PosLoginSchema = z.object({
-  email: z.string().email("Email tidak valid"),
-  password: z.string().min(1, "Password wajib diisi"),
-});
-
-function resolvePosRole(email: string, staffRole: string): PosRole {
-  const normalized = email.trim().toLowerCase();
-  const kasirList = (process.env.POS_KASIR_EMAILS ?? "")
-    .split(",")
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
-  const baristaList = (process.env.POS_BARISTA_EMAILS ?? "")
-    .split(",")
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
-
-  if (kasirList.includes(normalized)) return "kasir";
-  if (baristaList.includes(normalized)) return "barista";
-
-  if (
-    staffRole === "owner" ||
-    staffRole === "head_barista" ||
-    normalized === "rina@kopikami.id"
-  ) {
-    return "kasir";
-  }
-  return "barista";
-}
-
 export async function POST(request: Request) {
+  const limited = checkRateLimit(request, "barista-pin", 10, 60_000);
+  if (limited) return limited;
   try {
-    const { email, password } = PosLoginSchema.parse(await request.json());
-    const normalized = email.trim().toLowerCase();
-    const user = getAdminStore().users.find(
-      (u) => u.email.toLowerCase() === normalized,
-    );
-
-    if (!user || !verifySecret(password, user.password_hash)) {
-      throw new ApiException("unauthorized", "Email atau password salah.", 401);
+    const { pin } = z.object({ pin: z.string().min(1) }).parse(await request.json());
+    const expected = process.env.BARISTA_PIN ?? "1234";
+    if (!safeCompare(pin, expected)) {
+      return apiError("unauthorized", "PIN salah.", 401);
     }
-    if (!user.is_active) {
-      throw new ApiException("forbidden", "Akun nonaktif. Hubungi Owner.", 403);
-    }
-
-    const role = resolvePosRole(user.email, user.role);
     const session = {
-      employee_id: user.id,
-      full_name: user.name,
-      email: user.email,
-      role,
-      permissions: ROLE_PERMISSIONS[role],
+      employee_id: "barista_pin",
+      full_name: "Barista",
+      email: "barista@kopikami.local",
+      role: "barista" as const,
+      permissions: ROLE_PERMISSIONS.barista,
       logged_in_at: new Date().toISOString(),
     };
     await setPosSession(session);
-    return NextResponse.json(session);
+    return apiSuccess({ ok: true, user: session });
   } catch (error) {
-    return handleV1Error(error);
+    return handleApiError(error);
   }
 }

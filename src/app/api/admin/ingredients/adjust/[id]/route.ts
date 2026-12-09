@@ -1,19 +1,22 @@
-import { getAdminSession } from "@/lib/adminAuth";
-import { handleV1Error } from "@/lib/apiResponse";
-import { reviewAdminWaste } from "@/services/adminService";
-import { NextResponse } from "next/server";
+import { apiSuccess, handleApiError } from "@/server/lib/apiResponse";
+import { getAdminSession } from "@/server/lib/auth";
+import { hydrateFromDatabase } from "@/server/repositories/dbPersistence";
+import { reviewAdminWaste } from "@/server/services/web-admin/adminService";
 
 export async function PUT(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const session = await getAdminSession();
+    await hydrateFromDatabase();
     const { id } = await context.params;
-    const body = await request.json();
-    const updated = reviewAdminWaste(session, id, body);
-    return NextResponse.json({ waste: updated });
+    const waste = await reviewAdminWaste(
+      await getAdminSession(request),
+      id,
+      await request.json(),
+    );
+    return apiSuccess({ waste });
   } catch (error) {
-    return handleV1Error(error);
+    return handleApiError(error);
   }
 }

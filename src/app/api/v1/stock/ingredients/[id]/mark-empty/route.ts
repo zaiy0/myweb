@@ -1,18 +1,19 @@
-import { handleV1Error } from "@/lib/apiResponse";
-import { getPosSession } from "@/lib/googleAuth";
-import { markIngredientEmpty } from "@/services/posService";
-import { NextResponse } from "next/server";
+import { apiSuccess, handleApiError } from "@/server/lib/apiResponse";
+import { getPosSession } from "@/server/lib/auth";
+import { hydrateFromDatabase } from "@/server/repositories/dbPersistence";
+import { markIngredientEmpty } from "@/server/services/web-pos/posStockService";
 
 export async function POST(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const session = await getPosSession();
+    await hydrateFromDatabase();
     const { id } = await context.params;
-    const updated = markIngredientEmpty(session, id);
-    return NextResponse.json(updated);
+    return apiSuccess(
+      await markIngredientEmpty(await getPosSession(request), id),
+    );
   } catch (error) {
-    return handleV1Error(error);
+    return handleApiError(error);
   }
 }
