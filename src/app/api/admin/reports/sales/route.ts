@@ -1,20 +1,21 @@
-import { getAdminSession } from "@/lib/adminAuth";
-import { handleV1Error } from "@/lib/apiResponse";
-import { getAdminSalesReport } from "@/services/adminService";
-import { NextResponse } from "next/server";
+import { apiSuccess, handleApiError } from "@/server/lib/apiResponse";
+import { getAdminSession } from "@/server/lib/auth";
+import { hydrateFromDatabase } from "@/server/repositories/dbPersistence";
+import { getAdminSalesReport } from "@/server/services/web-admin/adminService";
 
 export async function GET(request: Request) {
   try {
-    const session = await getAdminSession();
+    await hydrateFromDatabase();
     const url = new URL(request.url);
-    const report = getAdminSalesReport(
-      session,
-      url.searchParams.get("range"),
-      url.searchParams.get("from"),
-      url.searchParams.get("to"),
+    return apiSuccess(
+      getAdminSalesReport(
+        await getAdminSession(request),
+        url.searchParams.get("range"),
+        url.searchParams.get("from"),
+        url.searchParams.get("to"),
+      ),
     );
-    return NextResponse.json(report);
   } catch (error) {
-    return handleV1Error(error);
+    return handleApiError(error);
   }
 }

@@ -1,13 +1,11 @@
-import { apiErrorResponse } from "@/lib/apiResponse";
-import { getPosSession } from "@/lib/googleAuth";
-import { NextResponse } from "next/server";
+import { apiSuccess } from "@/server/lib/apiResponse";
+import { getPosSession, isGoogleOAuthConfigured } from "@/server/lib/auth";
 
-export const dynamic = "force-dynamic";
-
-export async function GET() {
-  const session = await getPosSession();
-  if (!session) {
-    return apiErrorResponse("unauthorized", "Belum login.", 401);
-  }
-  return NextResponse.json(session);
+export async function GET(request: Request) {
+  const session = await getPosSession(request);
+  return apiSuccess({
+    authenticated: Boolean(session),
+    oauth_configured: isGoogleOAuthConfigured(),
+    user: session,
+  });
 }

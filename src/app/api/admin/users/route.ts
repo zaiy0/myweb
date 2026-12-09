@@ -1,39 +1,44 @@
-import { getAdminSession } from "@/lib/adminAuth";
-import { handleV1Error } from "@/lib/apiResponse";
+import { apiSuccess, handleApiError } from "@/server/lib/apiResponse";
+import { getAdminSession } from "@/server/lib/auth";
+import { hydrateFromDatabase } from "@/server/repositories/dbPersistence";
 import {
   createAdminUser,
   listAdminUsers,
   updateAdminUser,
-} from "@/services/adminService";
-import { NextResponse } from "next/server";
+} from "@/server/services/web-admin/adminService";
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
-    const session = await getAdminSession();
-    return NextResponse.json({ users: listAdminUsers(session) });
+    await hydrateFromDatabase();
+    const users = listAdminUsers(await getAdminSession(request));
+    return apiSuccess({ users });
   } catch (error) {
-    return handleV1Error(error);
+    return handleApiError(error);
   }
 }
 
 export async function POST(request: Request) {
   try {
-    const session = await getAdminSession();
-    const body = await request.json();
-    const user = createAdminUser(session, body);
-    return NextResponse.json({ user }, { status: 201 });
+    await hydrateFromDatabase();
+    const user = await createAdminUser(
+      await getAdminSession(request),
+      await request.json(),
+    );
+    return apiSuccess({ user }, 201);
   } catch (error) {
-    return handleV1Error(error);
+    return handleApiError(error);
   }
 }
 
 export async function PUT(request: Request) {
   try {
-    const session = await getAdminSession();
-    const body = await request.json();
-    const user = updateAdminUser(session, body);
-    return NextResponse.json({ user });
+    await hydrateFromDatabase();
+    const user = await updateAdminUser(
+      await getAdminSession(request),
+      await request.json(),
+    );
+    return apiSuccess({ user });
   } catch (error) {
-    return handleV1Error(error);
+    return handleApiError(error);
   }
 }

@@ -1,25 +1,31 @@
-import { handleV1Error } from "@/lib/apiResponse";
-import { getPosSession } from "@/lib/googleAuth";
-import { adjustIngredientStock } from "@/services/posService";
-import { NextResponse } from "next/server";
+import { apiSuccess, handleApiError } from "@/server/lib/apiResponse";
+import { getPosSession } from "@/server/lib/auth";
+import { hydrateFromDatabase } from "@/server/repositories/dbPersistence";
+import { adjustIngredientStock } from "@/server/services/web-pos/posStockService";
 import { z } from "zod";
-
-const adjustSchema = z.object({
-  quantity: z.number().min(0),
-  note: z.string().trim().max(60).optional(),
-});
 
 export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const session = await getPosSession();
+    await hydrateFromDatabase();
     const { id } = await context.params;
-    const { quantity, note } = adjustSchema.parse(await request.json());
-    const updated = adjustIngredientStock(session, id, quantity, note);
-    return NextResponse.json(updated);
+    const body = z
+      .object({
+        quantity: z.number().min(0, "Stok minimal 0."),
+        note: z.string().trim().max(160).optional(),
+      })
+      .parse(await request.json());
+    return apiSuccess(
+      await adjustIngredientStock(
+        await getPosSession(request),
+        id,
+        body.quantity,
+        body.note ?? "",
+      ),
+    );
   } catch (error) {
-    return handleV1Error(error);
+    return handleApiError(error);
   }
 }

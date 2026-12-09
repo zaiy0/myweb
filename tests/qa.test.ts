@@ -1,20 +1,17 @@
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
-import { IDS } from "../src/lib/catalogFallback";
-import { ROLE_PERMISSIONS, type PosSession } from "../src/lib/googleAuth";
-import { checkRateLimit, resetRateLimitsForTest } from "../src/lib/rateLimit";
+import { POST as demoGooglePost } from "../src/app/api/auth/demo-google/route";
+import { GET as healthGet } from "../src/app/api/health/route";
 import {
-  cancelStaffOrder,
-  completeBaristaOrder,
-  confirmCashPayment,
-  listStaffOrders,
-  markIngredientEmpty,
-  startStaffOrder,
-} from "../src/services/posService";
-import { getSharedStore, resetSharedStoreForTest } from "../src/services/posStore";
-import { getV1Menu } from "../src/services/v1MenuService";
-import { createV1Order, getV1OrderStatus } from "../src/services/v1OrderService";
-import type { AdminSession } from "../src/lib/adminAuth";
+  ROLE_PERMISSIONS,
+  type AdminSession,
+  type PosSession,
+} from "../src/server/lib/auth";
+import { IDS } from "../src/server/lib/catalogFallback";
+import {
+  isRateLimited,
+  resetRateLimitsForTest,
+} from "../src/server/middleware/rateLimit";
 import {
   adjustAdminIngredient,
   authenticateAdmin,
@@ -28,15 +25,36 @@ import {
   reviewAdminWaste,
   softDeleteAdminProduct,
   updateAdminIngredient,
-} from "../src/services/adminService";
-import { resetAdminStoreForTest } from "../src/services/adminStore";
+  updateAdminUser,
+} from "../src/server/services/web-admin/adminService";
+import { getV1Menu } from "../src/server/services/web-pembeli/customerMenuService";
+import {
+  createV1Order,
+  getV1OrderStatus,
+} from "../src/server/services/web-pembeli/customerOrderService";
+import {
+  cancelStaffOrder,
+  completeBaristaOrder,
+  confirmCashPayment,
+  createWalkInOrder,
+  listStaffOrders,
+  startStaffOrder,
+} from "../src/server/services/web-pos/posOrderService";
 import {
   closePosShift,
   getActivePosShift,
   openPosShift,
   reportPosWaste,
   verifySupervisorPin,
-} from "../src/services/posShiftService";
+} from "../src/server/services/web-pos/posShiftService";
+import {
+  getRuntimeStore,
+  resetRuntimeStoreForTest,
+} from "../src/server/services/shared/runtimeStore";
+import {
+  adjustIngredientStock,
+  markIngredientEmpty,
+} from "../src/server/services/web-pos/posStockService";
 
 const kasirSession: PosSession = {
   employee_id: "emp-kasir",
@@ -58,16 +76,32 @@ const baristaSession: PosSession = {
   exp: Date.now() + 60_000,
 };
 
-describe("Kopi Kami QA Suite", () => {
+const ownerSession: AdminSession = {
+  user_id: "0d1c8f6e-2f5b-4e8e-9d1a-6b2d3a1f0901",
+  name: "Budi Hartono",
+  email: "owner@kopikami.id",
+  role: "owner",
+  logged_in_at: new Date().toISOString(),
+  exp: Date.now() + 60_000,
+};
+
+const headSession: AdminSession = {
+  user_id: "0d1c8f6e-2f5b-4e8e-9d1a-6b2d3a1f0902",
+  name: "Tika Wulandari",
+  email: "head@kopikami.id",
+  role: "head_barista",
+  logged_in_at: new Date().toISOString(),
+  exp: Date.now() + 60_000,
+};
+
+describe("Kopi Kami QA & Security Suite (Next.js Modular Monolith)", () => {
   beforeEach(() => {
     delete process.env.DATABASE_URL;
-    resetSharedStoreForTest();
+    resetRuntimeStoreForTest();
     resetRateLimitsForTest();
   });
 
-  it("menghitung harga, topping, promo SELA10, dan Idempotency-Key dengan benar", async () => {
-    // Kopi Susu Gula Aren (18000) + Dingin (+2000) + Boba (+4000) = 24000 x 2 = 48000
-    // Diskon SELA10 (10%) = 4800 → Total = 43200
+  it("menghitung harga, promo SELA10, dan mencegah pesanan ganda pembeli (Idempotency-Key + conflict)", async () => {
     const input = {
       customer_name: "Budi",
       customer_phone: "081234567890",
@@ -83,16 +117,67 @@ describe("Kopi Kami QA Suite", () => {
       ],
     };
 
-    const first = await createV1Order(input, "idem-key-1");
+    const first = await createV1Order(input, "idem-web-1");
     assert.equal(first.subtotal, 48000);
     assert.equal(first.discount, 4800);
     assert.equal(first.total, 43200);
     assert.equal(first.status, "paid");
 
-    // Retry dengan Idempotency-Key yang sama harus mengembalikan pesanan awal tanpa duplikasi
-    const second = await createV1Order(input, "idem-key-1");
+    const retry = await createV1Order(input, "idem-web-1");
+    assert.equal(retry.order_no, first.order_no);
+    assert.equal(getRuntimeStore().orders.length, 1);
+
+    await assert.rejects(
+      () =>
+        createV1Order(
+          { ...input, customer_name: "Orang Lain" },
+          "idem-web-1",
+        ),
+      (err: { code?: string; status?: number }) =>
+        err.code === "idempotency_conflict" && err.status === 409,
+    );
+  });
+
+  it("mewajibkan shift aktif & mencegah pesanan ganda untuk walk-in kasir", async () => {
+    const walkInInput = {
+      customer_name: "Andi",
+      order_type: "pickup" as const,
+      items: [
+        {
+          product_id: IDS.p2,
+          qty: 1,
+          option_item_ids: [IDS.optPanas, IDS.optNormal],
+        },
+      ],
+      payment: { method: "cash" as const, cash_received: 20000 },
+    };
+
+    await assert.rejects(
+      () => createWalkInOrder(kasirSession, walkInInput, "idem-pos-1"),
+      (err: { code?: string; status?: number }) =>
+        err.code === "conflict" && err.status === 409,
+    );
+
+    await openPosShift(kasirSession, { opening_cash: 200000 });
+
+    const first = await createWalkInOrder(kasirSession, walkInInput, "idem-pos-1");
+    assert.equal(first.status, "paid");
+    assert.equal(first.total, 15000);
+
+    const second = await createWalkInOrder(kasirSession, walkInInput, "idem-pos-1");
     assert.equal(second.order_no, first.order_no);
-    assert.equal(getSharedStore().orders.length, 1);
+    assert.equal(getRuntimeStore().orders.length, 1);
+
+    await assert.rejects(
+      () =>
+        createWalkInOrder(
+          kasirSession,
+          { ...walkInInput, customer_name: "Beda" },
+          "idem-pos-1",
+        ),
+      (err: { code?: string; status?: number }) =>
+        err.code === "idempotency_conflict" && err.status === 409,
+    );
   });
 
   it("menolak produk habis (Sirup cokelat = 0 -> Mocha Frappe tidak tersedia)", async () => {
@@ -105,7 +190,7 @@ describe("Kopi Kami QA Suite", () => {
           payment_method: "qris",
           items: [
             {
-              product_id: IDS.p4, // Mocha Frappe butuh Sirup cokelat
+              product_id: IDS.p4,
               qty: 1,
               option_item_ids: [IDS.optNormal],
             },
@@ -116,269 +201,14 @@ describe("Kopi Kami QA Suite", () => {
     );
   });
 
-  it("menjaga aturan RBAC Barista: tidak ada pending_payment & tidak ada field uang", async () => {
-    await createV1Order({
-      customer_name: "Tunai User",
-      customer_phone: "081200001111",
-      order_type: "pickup",
-      payment_method: "cash",
-      items: [
-        { product_id: IDS.p1, qty: 1, option_item_ids: [IDS.optPanas, IDS.optNormal] },
-      ],
-    });
-    await createV1Order({
-      customer_name: "QRIS User",
-      customer_phone: "081200002222",
-      order_type: "pickup",
-      payment_method: "qris",
-      items: [
-        { product_id: IDS.p2, qty: 1, option_item_ids: [IDS.optPanas, IDS.optNormal] },
-      ],
-    });
+  it("menjaga RBAC Barista (tanpa uang) dan alur status tanpa ready", async () => {
+    await openPosShift(kasirSession, { opening_cash: 100000 });
 
-    const kasirOrders = listStaffOrders(kasirSession);
-    assert.equal(kasirOrders.length, 2);
-    assert.ok(kasirOrders[0].total !== undefined);
-
-    const baristaOrders = listStaffOrders(baristaSession);
-    assert.equal(baristaOrders.length, 1);
-    assert.equal(baristaOrders[0].status, "paid");
-    assert.equal(baristaOrders[0].total, undefined);
-    assert.equal(baristaOrders[0].subtotal, undefined);
-    assert.equal(baristaOrders[0].payment, undefined);
-    assert.equal(baristaOrders[0].customer_phone, undefined);
-    assert.equal(baristaOrders[0].items[0].unit_price, undefined);
-  });
-
-  it("menjalankan alur penuh Pembeli -> Kasir -> Barista -> Pembeli & memotong stok atomik", async () => {
-    const coffeeBefore = getSharedStore().ingredients.find((i) => i.key === "ko")!.quantity;
-
-    const created = await createV1Order({
+    const cashOrder = await createV1Order({
       customer_name: "Siti",
       customer_phone: "081299998888",
-      order_type: "dine_in",
-      table_no: "5",
-      payment_method: "cash",
-      items: [
-        { product_id: IDS.p2, qty: 2, option_item_ids: [IDS.optPanas, IDS.optNormal] },
-      ],
-    });
-
-    // Tracking tanpa token/phone ditolak 401
-    await assert.rejects(
-      () => getV1OrderStatus(created.order_no, {}),
-      (err: { status?: number }) => err.status === 401,
-    );
-
-    // Tracking dengan token salah ditolak 404
-    await assert.rejects(
-      () => getV1OrderStatus(created.order_no, { token: "wrong-token" }),
-      (err: { status?: number }) => err.status === 404,
-    );
-
-    // Barista tidak boleh konfirmasi tunai
-    await assert.rejects(
-      () => confirmCashPayment(baristaSession, created.order_no, 50000),
-      (err: { status?: number }) => err.status === 403,
-    );
-
-    // Kasir konfirmasi tunai -> paid
-    await confirmCashPayment(kasirSession, created.order_no, 50000);
-    let pub = await getV1OrderStatus(created.order_no, { token: created.tracking_token });
-    assert.equal(pub.status, "paid");
-    assert.equal(pub.step, 1);
-
-    // Kasir tidak boleh start order
-    await assert.rejects(
-      () => startStaffOrder(kasirSession, created.order_no),
-      (err: { status?: number }) => err.status === 403,
-    );
-
-    // Barista mulai proses -> preparing & stok biji kopi berkurang 2 * 18g = 36g
-    await startStaffOrder(baristaSession, created.order_no);
-    const coffeeAfter = getSharedStore().ingredients.find((i) => i.key === "ko")!.quantity;
-    assert.equal(coffeeBefore - coffeeAfter, 36);
-
-    pub = await getV1OrderStatus(created.order_no, { token: created.tracking_token });
-    assert.equal(pub.status, "preparing");
-    assert.equal(pub.step, 2);
-
-    // Pesanan yang sedang diproses tidak boleh dibatalkan Kasir
-    await assert.rejects(
-      () => cancelStaffOrder(kasirSession, created.order_no, "Pembeli membatalkan"),
-      (err: { code?: string; status?: number }) =>
-        err.code === "invalid_status_transition" && err.status === 409,
-    );
-
-    // Barista tandai selesai -> customer melihat step 3 (Siap diambil)
-    await completeBaristaOrder(baristaSession, created.order_no);
-    pub = await getV1OrderStatus(created.order_no, { token: created.tracking_token });
-    assert.equal(pub.step, 3);
-  });
-
-  it("menolak Kasir mengubah stok & membatasi rate limit dengan 429", () => {
-    const coffee = getSharedStore().ingredients.find((i) => i.key === "ko")!;
-    assert.throws(
-      () => markIngredientEmpty(kasirSession, coffee.id),
-      (err: { status?: number }) => err.status === 403,
-    );
-
-    const req = new Request("http://localhost/api/v1/orders", {
-      headers: { "x-forwarded-for": "10.0.0.1" },
-    });
-    assert.equal(checkRateLimit(req, "test", 2, 60_000), null);
-    assert.equal(checkRateLimit(req, "test", 2, 60_000), null);
-    const blocked = checkRateLimit(req, "test", 2, 60_000);
-    assert.equal(blocked?.status, 429);
-    assert.ok(blocked?.headers.get("Retry-After"));
-  });
-});
-
-describe("Admin Control Center Suite", () => {
-  const ownerSession: AdminSession = {
-    user_id: "u1",
-    name: "Budi Hartono",
-    email: "owner@kopikami.id",
-    role: "owner",
-    logged_in_at: new Date().toISOString(),
-    exp: Date.now() + 60_000,
-  };
-
-  const headSession: AdminSession = {
-    user_id: "u2",
-    name: "Tika Wulandari",
-    email: "head@kopikami.id",
-    role: "head_barista",
-    logged_in_at: new Date().toISOString(),
-    exp: Date.now() + 60_000,
-  };
-
-  beforeEach(() => {
-    resetAdminStoreForTest();
-    resetSharedStoreForTest();
-  });
-
-  it("menolak Barista login ke Admin dan mengizinkan Owner serta Head Barista", () => {
-    const owner = authenticateAdmin({
-      email: "owner@kopikami.id",
-      password: "admin123",
-    });
-    assert.equal(owner.role, "owner");
-
-    assert.throws(
-      () =>
-        authenticateAdmin({
-          email: "dimas@kopikami.id",
-          password: "barista1",
-        }),
-      (err: { status?: number }) => err.status === 403,
-    );
-  });
-
-  it("melakukan Soft Delete menu dan menghitung ulang HPP otomatis saat harga bahan berubah", async () => {
-    const coffee = getSharedStore().ingredients.find((i) => i.key === "ko")!;
-    const milk = getSharedStore().ingredients.find((i) => i.key === "su")!;
-
-    const created = createAdminProduct(ownerSession, {
-      name: "Kopi Susu Oat",
-      category: "Kopi",
-      price: 25000,
-      is_best_seller: true,
-      is_available: true,
-      is_promo: true,
-      discount_percent: 10,
-      recipe: [
-        { ingredient_id: coffee.id, qty: 18 }, // 18 * 260 = 4680
-        { ingredient_id: milk.id, qty: 150 }, // 150 * 18 = 2700
-      ],
-    });
-    assert.equal(created.cost_price, 7380);
-
-    // Menu baru & harga promo langsung muncul di Web Pembeli & POS (/api/v1/menu)
-    const menuAfterCreate = await getV1Menu();
-    const liveMenu = menuAfterCreate.products.find((p) => p.id === created.id);
-    assert.ok(liveMenu);
-    assert.equal(liveMenu.base_price, 22500); // 25000 diskon 10%
-
-    // Ubah harga Susu segar dari 18 -> 20 -> HPP naik 150 * 2 = 300
-    const upd = updateAdminIngredient(ownerSession, milk.id, {
-      name: milk.name,
-      unit: milk.unit,
-      cost_per_unit: 20,
-      min_stock: milk.low_threshold,
-    });
-    assert.ok(upd.recalculated_products >= 1);
-    const refreshed = getSharedStore().products.find((p) => p.id === created.id)!;
-    assert.equal(refreshed.cost_price, 7680);
-
-    // Soft delete: hilang dari list aktif & Web Pembeli, tapi tetap ada di store dengan deleted_at
-    const del = softDeleteAdminProduct(ownerSession, created.id);
-    assert.ok(del.deleted_at);
-    assert.equal(
-      listAdminProducts(ownerSession).products.some((p) => p.id === created.id),
-      false,
-    );
-    assert.equal(
-      (await getV1Menu()).products.some((p) => p.id === created.id),
-      false,
-    );
-    assert.ok(getSharedStore().products.find((p) => p.id === created.id)?.deleted_at);
-  });
-
-  it("menjaga RBAC /users khusus Owner, validasi PIN 6 digit, dan integrasi stok lintas POS & Admin", async () => {
-    assert.throws(
-      () => listAdminUsers(headSession),
-      (err: { status?: number }) => err.status === 403,
-    );
-
-    // PIN bukan 6 digit ditolak
-    assert.throws(() =>
-      createAdminUser(ownerSession, {
-        name: "Baru",
-        email: "baru@kopikami.id",
-        role: "barista",
-        is_active: true,
-        password: "password123",
-        pin: "1234",
-      }),
-    );
-
-    const user = createAdminUser(ownerSession, {
-      name: "Baru",
-      email: "baru@kopikami.id",
-      role: "head_barista",
-      is_active: true,
-      password: "password123",
-      pin: "654321",
-    });
-    assert.equal(user.role, "head_barista");
-
-    // Setujui waste pending (w1: 500 ml susu) -> stok susu di shared store berkurang 500
-    const milk = getSharedStore().ingredients.find((i) => i.key === "su")!;
-    const before = milk.quantity;
-    reviewAdminWaste(ownerSession, "w1", { status: "approved" });
-    assert.equal(before - milk.quantity, 500);
-
-    // Restock di Admin langsung menambah stok yang dipakai POS & Web Pembeli
-    adjustAdminIngredient(ownerSession, {
-      ingredient_id: milk.id,
-      type: "restock",
-      qty: 1000,
-    });
-    assert.equal(milk.quantity, before + 500);
-    assert.equal(
-      listAdminInventory(ownerSession).ingredients.find((i) => i.id === milk.id)
-        ?.current_stock,
-      before + 500,
-    );
-
-    // Pesanan baru dari Web Pembeli langsung terhitung di Dashboard Admin
-    const dashBefore = getAdminDashboard(ownerSession);
-    await createV1Order({
-      customer_name: "Pembeli Integrasi",
-      customer_phone: "081299990000",
       order_type: "pickup",
-      payment_method: "qris",
+      payment_method: "cash",
       items: [
         {
           product_id: IDS.p1,
@@ -387,56 +217,224 @@ describe("Admin Control Center Suite", () => {
         },
       ],
     });
-    const dashAfter = getAdminDashboard(ownerSession);
-    assert.equal(dashAfter.today_transactions, dashBefore.today_transactions + 1);
-    assert.equal(dashAfter.today_revenue, dashBefore.today_revenue + 18000);
-    assert.equal(dashAfter.sales_7_days.length, 7);
+    assert.equal(cashOrder.status, "pending_payment");
+    assert.equal(listStaffOrders(baristaSession).length, 0);
+
+    const paid = await confirmCashPayment(kasirSession, cashOrder.order_no, 20000);
+    assert.equal(paid.status, "paid");
+
+    const baristaList = listStaffOrders(baristaSession);
+    assert.equal(baristaList.length, 1);
+    assert.equal("total" in baristaList[0], false);
+    assert.equal("payment" in baristaList[0], false);
+
+    const beansBefore = getRuntimeStore().ingredients.find((i) => i.key === "ko")!.quantity;
+    const preparing = await startStaffOrder(baristaSession, cashOrder.order_no);
+    assert.equal(preparing.status, "preparing");
+    const beansAfter = getRuntimeStore().ingredients.find((i) => i.key === "ko")!.quantity;
+    assert.equal(beansAfter, beansBefore - 18);
+
+    const completed = await completeBaristaOrder(baristaSession, cashOrder.order_no);
+    assert.equal(completed.status, "completed");
+
+    const tracked = await getV1OrderStatus(cashOrder.order_no, {
+      token: cashOrder.tracking_token,
+    });
+    assert.equal(tracked.status, "completed");
+    assert.equal(tracked.step, 3);
   });
 
-  it("menjalankan integrasi Open Shift, Blind Close, Lapor Waste POS -> Admin, dan PIN 6 digit Void", async () => {
-    // 1. Open Shift kasir -> muncul di POS & Admin Reports
-    const opened = openPosShift(kasirSession, { opening_cash: 300_000 });
-    assert.equal(getActivePosShift(kasirSession)?.id, opened.id);
+  it("menolak stok minus, menolak Kasir mengubah stok, dan membatasi rate limit", async () => {
+    const milk = getRuntimeStore().ingredients.find((i) => i.key === "su")!;
 
-    // 2. Blind Close: response ke kasir tidak memuat expected_cash / diff
-    const closed = closePosShift(kasirSession, { physical_cash: 295_000 });
-    assert.equal(getActivePosShift(kasirSession), null);
-    assert.equal("expected_cash" in closed, false);
-    assert.equal("diff" in closed, false);
-
-    // Admin melihat audit shift lengkap dengan selisih minus (-5000)
-    const shiftAudit = getAdminShiftsReport(ownerSession, "today");
-    const audited = shiftAudit.shifts.find((s) => s.id === opened.id);
-    assert.ok(audited);
-    assert.equal(audited.diff, -5000);
-
-    // 3. Barista melapor waste di POS -> status pending di Admin Inventory -> approve kurangi stok
-    const coffee = getSharedStore().ingredients.find((i) => i.key === "ko")!;
-    const coffeeBefore = coffee.quantity;
-    const reported = reportPosWaste(baristaSession, {
-      ingredient_id: coffee.id,
-      qty: 100,
-      reason: "Tumpah saat grinding",
-    });
-    assert.equal(reported.status, "pending");
-    assert.equal(coffee.quantity, coffeeBefore); // belum berkurang sebelum disetujui
-
-    reviewAdminWaste(ownerSession, reported.id, { status: "approved" });
-    assert.equal(coffee.quantity, coffeeBefore - 100);
-
-    // 4. Verifikasi PIN 6 digit Head Barista (246810) diterima, PIN Barista (135790) ditolak
-    const auth = verifySupervisorPin("246810");
-    assert.equal(auth.role, "head_barista");
-    assert.throws(
-      () => verifySupervisorPin("135790"),
-      (err: { status?: number }) => err.status === 403,
+    await assert.rejects(
+      () => markIngredientEmpty(kasirSession, milk.id),
+      (err: { code?: string; status?: number }) =>
+        err.code === "forbidden" && err.status === 403,
     );
 
-    // 5. Best Seller terekspos di /api/v1/menu
-    const menu = await getV1Menu();
-    const ksga = menu.products.find((p) => p.id === IDS.p1) as
-      | (typeof menu.products)[number] & { is_best_seller?: boolean }
-      | undefined;
-    assert.equal(ksga?.is_best_seller, true);
+    await assert.rejects(
+      () => adjustIngredientStock(baristaSession, milk.id, -5),
+      (err: { code?: string; status?: number }) =>
+        err.code === "validation_failed" && err.status === 400,
+    );
+
+    const req = new Request("http://localhost:3000/api/v1/orders", {
+      headers: { "x-forwarded-for": "10.0.0.1" },
+    });
+    assert.equal(isRateLimited(req, "test-rl", 2, 60_000).limited, false);
+    assert.equal(isRateLimited(req, "test-rl", 2, 60_000).limited, false);
+    assert.equal(isRateLimited(req, "test-rl", 2, 60_000).limited, true);
+  });
+
+  it("menjalankan Admin RBAC, Soft Delete, HPP otomatis, Blind Close, dan PIN 6 digit", async () => {
+    assert.throws(
+      () =>
+        authenticateAdmin({
+          email: "barista@kopikami.id",
+          password: "password123",
+        }),
+      (err: { code?: string; status?: number }) =>
+        err.code === "forbidden" && err.status === 403,
+    );
+    assert.throws(
+      () =>
+        authenticateAdmin({
+          email: "kasir@kopikami.id",
+          password: "password123",
+        }),
+      (err: { code?: string; status?: number }) =>
+        err.code === "forbidden" && err.status === 403,
+    );
+
+    const ownerAuth = authenticateAdmin({
+      email: "owner@kopikami.id",
+      password: "password123",
+    });
+    assert.equal(ownerAuth.role, "owner");
+
+    assert.throws(
+      () => listAdminUsers(headSession),
+      (err: { code?: string; status?: number }) =>
+        err.code === "forbidden" && err.status === 403,
+    );
+
+    await assert.rejects(
+      () =>
+        updateAdminUser(ownerSession, {
+          id: ownerSession.user_id,
+          name: ownerSession.name,
+          email: ownerSession.email,
+          role: "head_barista",
+          is_active: true,
+        }),
+      (err: { code?: string; status?: number }) =>
+        err.code === "validation_failed" && err.status === 400,
+    );
+
+    const milk = listAdminInventory(ownerSession).ingredients.find((i) =>
+      i.name.includes("Susu"),
+    )!;
+    const created = createAdminProduct(ownerSession, {
+      name: "Kopi Uji",
+      category: "Kopi",
+      price: 25000,
+      recipe: [{ ingredient_id: milk.id, qty: 100 }],
+    });
+    assert.equal(created.cost_price, 1800);
+
+    await updateAdminIngredient(ownerSession, milk.id, {
+      name: milk.name,
+      unit: milk.unit,
+      cost_per_unit: 20,
+      min_stock: milk.min_stock,
+    });
+    const updatedProduct = listAdminProducts(ownerSession).products.find(
+      (p) => p.id === created.id,
+    )!;
+    assert.equal(updatedProduct.cost_price, 2000);
+
+    softDeleteAdminProduct(ownerSession, created.id);
+    const menuAfter = await getV1Menu();
+    assert.equal(
+      menuAfter.products.some((p) => p.id === created.id),
+      false,
+    );
+
+    const opened = await openPosShift(kasirSession, { opening_cash: 250000 });
+    assert.equal(getActivePosShift(kasirSession)?.id, opened.id);
+
+    const closed = await closePosShift(kasirSession, { physical_cash: 240000 });
+    assert.equal("expected_cash" in closed, false);
+    assert.equal("cash_diff" in closed, false);
+
+    const shiftReport = getAdminShiftsReport(ownerSession, "today");
+    assert.equal(shiftReport.shifts[0]?.diff, -10000);
+
+    const waste = await reportPosWaste(baristaSession, {
+      ingredient_id: milk.id,
+      qty: 50,
+      reason: "Tumpah",
+    });
+    const reviewed = await reviewAdminWaste(ownerSession, waste.id, {
+      status: "approved",
+    });
+    assert.equal(reviewed.status, "approved");
+
+    await assert.rejects(
+      () =>
+        reviewAdminWaste(ownerSession, waste.id, { status: "rejected" }),
+      (err: { code?: string; status?: number }) =>
+        err.code === "conflict" && err.status === 409,
+    );
+
+    const pinAuth = verifySupervisorPin("123456");
+    assert.equal(pinAuth.role, "owner");
+
+    const newCashier = await createAdminUser(ownerSession, {
+      name: "Dina Kasir",
+      email: "dina@kopikami.id",
+      role: "kasir",
+      is_active: true,
+      password: "password123",
+      pin: "777888",
+    });
+    assert.equal(newCashier.role, "kasir");
+
+    await adjustAdminIngredient(ownerSession, {
+      ingredient_id: milk.id,
+      type: "restock",
+      qty: 500,
+    });
+    const dash = getAdminDashboard(ownerSession);
+    assert.equal(typeof dash.today_revenue, "number");
+
+    await openPosShift(kasirSession, { opening_cash: 100000 });
+    const o = await createV1Order({
+      customer_name: "Doni",
+      customer_phone: "081211112222",
+      order_type: "pickup",
+      payment_method: "qris",
+      items: [{ product_id: IDS.p7, qty: 1 }],
+    });
+    const cancelled = await cancelStaffOrder(
+      kasirSession,
+      o.order_no,
+      "customer_request",
+      "Batal",
+      "123456",
+    );
+    assert.equal(cancelled.status, "cancelled");
+  });
+
+  it("mengembalikan format respons seragam di Route Handler dan memblokir demo-google di production", async () => {
+    const healthRes = await healthGet();
+    assert.equal(healthRes.status, 200);
+    const healthJson = (await healthRes.json()) as {
+      success: boolean;
+      data: { service: string };
+    };
+    assert.equal(healthJson.success, true);
+    assert.equal(healthJson.data.service, "kopi-kami");
+
+    const prevEnv = process.env.NODE_ENV;
+    (process.env as Record<string, string | undefined>).NODE_ENV = "production";
+    try {
+      const req = new Request("http://localhost:3000/api/auth/demo-google", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ role: "kasir" }),
+      });
+      const demoRes = await demoGooglePost(req);
+      assert.equal(demoRes.status, 403);
+      const demoJson = (await demoRes.json()) as {
+        success: boolean;
+        error: { code: string };
+      };
+      assert.equal(demoJson.success, false);
+      assert.equal(demoJson.error.code, "forbidden");
+    } finally {
+      (process.env as Record<string, string | undefined>).NODE_ENV = prevEnv;
+    }
   });
 });

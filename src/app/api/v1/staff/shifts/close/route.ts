@@ -1,15 +1,15 @@
-import { handleV1Error } from "@/lib/apiResponse";
-import { getPosSession } from "@/lib/googleAuth";
-import { closePosShift } from "@/services/posShiftService";
-import { NextResponse } from "next/server";
+import { apiSuccess, handleApiError } from "@/server/lib/apiResponse";
+import { getPosSession } from "@/server/lib/auth";
+import { hydrateFromDatabase } from "@/server/repositories/dbPersistence";
+import { closePosShift } from "@/server/services/web-pos/posShiftService";
 
 export async function POST(request: Request) {
   try {
-    const session = await getPosSession();
-    const body = await request.json();
-    const result = closePosShift(session, body);
-    return NextResponse.json(result);
+    await hydrateFromDatabase();
+    return apiSuccess(
+      await closePosShift(await getPosSession(request), await request.json()),
+    );
   } catch (error) {
-    return handleV1Error(error);
+    return handleApiError(error);
   }
 }

@@ -1,30 +1,30 @@
-import { handleV1Error } from "@/lib/apiResponse";
-import { getPosSession } from "@/lib/googleAuth";
+import { apiSuccess, handleApiError } from "@/server/lib/apiResponse";
+import { getPosSession } from "@/server/lib/auth";
+import { hydrateFromDatabase } from "@/server/repositories/dbPersistence";
 import {
   createIngredientSchema,
   createNewIngredient,
   getStockSnapshot,
-} from "@/services/posService";
-import { NextResponse } from "next/server";
+} from "@/server/services/web-pos/posStockService";
 
-export const dynamic = "force-dynamic";
-
-export async function GET() {
+export async function GET(request: Request) {
   try {
-    const session = await getPosSession();
-    return NextResponse.json(getStockSnapshot(session));
+    await hydrateFromDatabase();
+    return apiSuccess(getStockSnapshot(await getPosSession(request)));
   } catch (error) {
-    return handleV1Error(error);
+    return handleApiError(error);
   }
 }
 
 export async function POST(request: Request) {
   try {
-    const session = await getPosSession();
+    await hydrateFromDatabase();
     const input = createIngredientSchema.parse(await request.json());
-    const created = createNewIngredient(session, input);
-    return NextResponse.json(created, { status: 201 });
+    return apiSuccess(
+      createNewIngredient(await getPosSession(request), input),
+      201,
+    );
   } catch (error) {
-    return handleV1Error(error);
+    return handleApiError(error);
   }
 }
