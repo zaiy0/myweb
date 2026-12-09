@@ -10,6 +10,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
@@ -43,6 +44,16 @@ export interface TrackedOrder {
 
 export type CartView = "closed" | "list" | "checkout" | "orders";
 
+export interface CartFlyItem {
+  id: string;
+  productName: string;
+  qty: number;
+  startX: number;
+  startY: number;
+  targetX: number;
+  targetY: number;
+}
+
 interface StoreContextValue {
   cart: CartItem[];
   cartCount: number;
@@ -55,12 +66,22 @@ interface StoreContextValue {
   activeOrdersCount: number;
   activeProduct: ApiSchemas["Product"] | null;
   cartView: CartView;
-  openProduct: (product: ApiSchemas["Product"]) => void;
+  flyItems: CartFlyItem[];
+  cartBumpKey: number;
+  openProduct: (
+    product: ApiSchemas["Product"],
+    sourceEl?: HTMLElement | null,
+  ) => void;
   closeProduct: () => void;
   openCart: (view?: Exclude<CartView, "closed">) => void;
   closeCart: () => void;
   setCartView: (view: CartView) => void;
   addToCart: (item: Omit<CartItem, "key">) => void;
+  triggerCartFly: (
+    productName: string,
+    qty: number,
+    fallbackEl?: HTMLElement | null,
+  ) => void;
   updateQty: (key: string, delta: number) => void;
   removeItem: (key: string) => void;
   applyPromo: (code: string) => Promise<void>;
@@ -81,7 +102,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [promoMessage, setPromoMessage] = useState("Contoh demo: SELA10");
   const [activeProduct, setActiveProduct] = useState<ApiSchemas["Product"] | null>(null);
   const [cartView, setCartView] = useState<CartView>("closed");
+  const [flyItems, setFlyItems] = useState<CartFlyItem[]>([]);
+  const [cartBumpKey, setCartBumpKey] = useState(0);
   const [hydrated, setHydrated] = useState(false);
+  const selectedProductElRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     try {
@@ -187,7 +211,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const data = unwrapApiData<ApiSchemas["PromoValidateResponse"]>(raw);
         if (data.valid) setPromoDiscount(data.discount ?? 0);
       })
-      .catch(() => {});
+      .catch(() => { });
   }, [subtotal, promoCode]);
 
   const applyPromo = useCallback(
@@ -222,6 +246,82 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
     },
     [subtotal],
+  );
+
+  const triggerCartFly = useCallback(
+    (productName: string, qty: number, fallbackEl?: HTMLElement | null) => {
+      if (typeof window === "undefined") return;
+      const reducedMotion = window.matchMedia?.(
+        "(prefers-reduced-motion: reduce)",
+      ).matches;
+
+      const mobileTarget = document.querySelector<HTMLElement>(
+        '[data-cart-target="mobile"]',
+      );
+      const desktopTarget = document.querySelector<HTMLElement>(
+        '[data-cart-target="desktop"]',
+      );
+      const isVisible = (el: HTMLElement | null) => {
+        if (!el) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      };
+      const visibleTarget = isVisible(mobileTarget)
+        ? mobileTarget
+        : isVisible(desktopTarget)
+          ? desktopTarget
+          : null;
+
+      if (reducedMotion || !visibleTarget) {
+        setCartBumpKey((k) => k + 1);
+        return;
+      }
+
+      const targetRect = visibleTarget.getBoundingClientRect();
+      const cardEl = selectedProductElRef.current;
+      const cardRect = cardEl?.isConnected
+        ? cardEl.getBoundingClientRect()
+        : null;
+      const isCardVisible = Boolean(
+        cardRect &&
+        cardRect.width > 0 &&
+        cardRect.height > 0 &&
+        cardRect.bottom > 0 &&
+        cardRect.top < window.innerHeight,
+      );
+      const sourceRect = isCardVisible
+        ? cardRect
+        : fallbackEl?.getBoundingClientRect();
+
+      const startX = sourceRect
+        ? sourceRect.left + sourceRect.width / 2
+        : window.innerWidth / 2;
+      const startY = sourceRect
+        ? sourceRect.top + sourceRect.height / 2
+        : window.innerHeight / 2;
+
+      const id = `fly-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const flyItem: CartFlyItem = {
+        id,
+        productName,
+        qty,
+        startX,
+        startY,
+        targetX: targetRect.left + targetRect.width / 2,
+        targetY: targetRect.top + targetRect.height / 2,
+      };
+
+      setFlyItems((prev) => [...prev, flyItem]);
+
+      window.setTimeout(() => {
+        setCartBumpKey((k) => k + 1);
+      }, 760);
+
+      window.setTimeout(() => {
+        setFlyItems((prev) => prev.filter((f) => f.id !== id));
+      }, 920);
+    },
+    [],
   );
 
   const addToCart = useCallback((item: Omit<CartItem, "key">) => {
@@ -281,12 +381,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       activeOrdersCount: orders.filter((o) => o.step < 3).length,
       activeProduct,
       cartView,
-      openProduct: (p) => setActiveProduct(p),
+      flyItems,
+      cartBumpKey,
+      openProduct: (p, sourceEl) => {
+        selectedProductElRef.current = sourceEl ?? null;
+        setActiveProduct(p);
+      },
       closeProduct: () => setActiveProduct(null),
       openCart: (v = "list") => setCartView(v),
       closeCart: () => setCartView("closed"),
       setCartView,
       addToCart,
+      triggerCartFly,
       updateQty,
       removeItem,
       applyPromo,
@@ -303,7 +409,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       orders,
       activeProduct,
       cartView,
+      flyItems,
+      cartBumpKey,
       addToCart,
+      triggerCartFly,
       updateQty,
       removeItem,
       applyPromo,

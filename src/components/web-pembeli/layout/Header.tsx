@@ -12,7 +12,8 @@ const NAV_LINKS = [
 ];
 
 export function Header() {
-  const { cartCount, activeOrdersCount, openCart, toggleTheme } = useStore();
+  const { cartCount, activeOrdersCount, cartBumpKey, openCart, toggleTheme } =
+    useStore();
   const [navOpen, setNavOpen] = useState(false);
 
   return (
@@ -78,8 +79,10 @@ export function Header() {
             </button>
 
             <button
-              className="kk-ib"
+              key={`hdr-cart-${cartBumpKey}`}
+              className={`kk-ib kk-open-cart${cartBumpKey > 0 ? " kk-cart-bump" : ""}`}
               type="button"
+              data-cart-target="desktop"
               onClick={() => openCart("list")}
               aria-label="Keranjang"
             >

@@ -1,6 +1,7 @@
 "use client";
 
 import { CartDialog } from "@/components/web-pembeli/cart/CartDialog";
+import { CartFlyOverlay } from "@/components/web-pembeli/cart/CartFlyOverlay";
 import { BottomNav } from "@/components/web-pembeli/layout/BottomNav";
 import { Footer } from "@/components/web-pembeli/layout/Footer";
 import { Header } from "@/components/web-pembeli/layout/Header";
@@ -22,6 +23,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <Footer />
       <BottomNav />
       <CartDialog />
+      <CartFlyOverlay />
     </StoreProvider>
   );
 }

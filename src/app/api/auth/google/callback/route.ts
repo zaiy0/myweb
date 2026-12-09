@@ -75,6 +75,7 @@ export async function GET(request: Request) {
         user_id: `google_${profile.sub}`,
         name: fullName,
         email,
+        picture: profile.picture,
         role: resolved,
         logged_in_at: new Date().toISOString(),
       });

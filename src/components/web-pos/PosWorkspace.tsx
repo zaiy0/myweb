@@ -1,5 +1,6 @@
 "use client";
 
+import { ProfileDropdown } from "@/components/shared/ProfileDropdown";
 import { OrdersBoard } from "@/components/web-pos/OrderQueueBoard";
 import {
   AdjustStockDialog,
@@ -222,35 +223,44 @@ export function PosApp({ session, initialMenu }: PosAppProps) {
           >
             ◐
           </button>
-          <div className="pos-me">
-            <span className="pos-av">
-              {session.picture ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={session.picture}
-                  alt={session.full_name}
-                  width={40}
-                  height={40}
-                  style={{ width: "100%", height: "100%", objectFit: "cover" }}
-                />
-              ) : (
-                session.full_name.charAt(0).toUpperCase()
-              )}
-            </span>
-            <div>
-              <small>
-                <i className="pos-dot" />
-                Sedang melayani
-              </small>
-              <b style={{ display: "block", lineHeight: 1.2 }}>
-                {session.full_name} · {session.role === "kasir" ? "Kasir" : "Barista"}
-              </b>
-              <small>Sejak {formatHM(session.logged_in_at)}</small>
-            </div>
-            <button type="button" className="pos-btn out" onClick={handleLogout}>
-              Keluar
-            </button>
-          </div>
+          <ProfileDropdown
+            name={session.full_name}
+            roleLabel={session.role === "kasir" ? "KASIR" : "BARISTA"}
+            email={session.email}
+            picture={session.picture}
+            stats={[
+              {
+                icon: "shift",
+                title:
+                  session.role === "kasir"
+                    ? activeShift
+                      ? "Shift Kas Aktif"
+                      : "Shift Belum Dibuka"
+                    : "Mode Barista",
+                subtitle:
+                  session.role === "kasir"
+                    ? activeShift
+                      ? `Modal awal Rp ${activeShift.opening_cash.toLocaleString("id-ID")}`
+                      : "Buka shift sebelum memproses transaksi"
+                    : `${myTasksCount} pesanan menunggu / diproses`,
+                accent:
+                  session.role === "kasir"
+                    ? activeShift
+                      ? "ok"
+                      : "warn"
+                    : "brand",
+              },
+              {
+                icon: "clock",
+                title: "Sedang Melayani",
+                subtitle: `Login sejak ${formatHM(session.logged_in_at)}`,
+                accent: "brand",
+              },
+            ]}
+            secondaryActionLabel="Ganti Tema"
+            onSecondaryAction={toggleTheme}
+            onLogout={handleLogout}
+          />
         </div>
       </header>
 
