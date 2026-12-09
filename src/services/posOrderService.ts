@@ -3,10 +3,10 @@ import { orm } from "@/db";
 import { orders } from "@/db/schema";
 import { ApiException } from "@/lib/apiResponse";
 import { hasPermission, type PosSession } from "@/lib/googleAuth";
+import { verifySupervisorPin } from "@/services/posShiftService";
 import {
   getMissingIngredientsForOrder,
   getSharedStore,
-  PRODUCT_RECIPES,
   type UnifiedOrder,
 } from "@/services/posStore";
 import { formatOrderNo, priceOrderItems } from "@/services/v1OrderService";
@@ -254,6 +254,7 @@ export async function cancelStaffOrder(
   orderNo: string,
   reason: string,
   note?: string,
+  supervisorPin?: string,
 ) {
   const staff = assertPosPermission(session, "pos.order.cancel");
   const order = getSharedStore().orders.find((o) => o.order_no === orderNo);
@@ -268,11 +269,16 @@ export async function cancelStaffOrder(
 
   const nowIso = new Date().toISOString();
   const wasPaid = order.status === "paid";
+  let actorLabel = staff.full_name;
+  if (supervisorPin) {
+    const auth = verifySupervisorPin(supervisorPin);
+    actorLabel = `${staff.full_name} (PIN ${auth.authorized_by})`;
+  }
   order.status = "cancelled";
   order.cancel = {
     reason,
     note,
-    by: staff.full_name,
+    by: actorLabel,
     at: nowIso,
     refund_required: wasPaid,
   };
@@ -310,12 +316,12 @@ export async function startStaffOrder(
 
   const nowIso = new Date().toISOString();
   for (const line of order.items) {
-    const recipe = PRODUCT_RECIPES[line.product_id];
-    if (!recipe) continue;
-    for (const [key, perUnit] of Object.entries(recipe)) {
-      const ing = store.ingredients.find((i) => i.key === key);
+    const product = store.products.find((p) => p.id === line.product_id);
+    if (!product) continue;
+    for (const item of product.recipe) {
+      const ing = store.ingredients.find((i) => i.id === item.ingredient_id);
       if (!ing) continue;
-      const used = Math.round(perUnit * line.qty * 100) / 100;
+      const used = Math.round(item.qty * line.qty * 100) / 100;
       ing.quantity = Math.max(0, Math.round((ing.quantity - used) * 100) / 100);
       ing.updated_at = nowIso;
     }

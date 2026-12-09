@@ -100,21 +100,6 @@ export function OrdersBoard({
 
   const maxSold = topMenus[0]?.[1] ?? 1;
 
-  const revenueStats = useMemo(() => {
-    const paid = liveOrders.filter((o) => o.status !== "pending_payment");
-    const total = paid.reduce((s, o) => s + (o.total ?? 0), 0);
-    const cash = paid
-      .filter((o) => o.payment?.method === "cash")
-      .reduce((s, o) => s + (o.total ?? 0), 0);
-    const qris = paid
-      .filter((o) => o.payment?.method === "qris")
-      .reduce((s, o) => s + (o.total ?? 0), 0);
-    const unpaid = liveOrders
-      .filter((o) => o.status === "pending_payment")
-      .reduce((s, o) => s + (o.total ?? 0), 0);
-    return { total, cash, qris, unpaid };
-  }, [liveOrders]);
-
   const visibleColumns = COLUMNS.filter((c) => isKasir || c.key !== "pending_payment");
 
   return (
@@ -427,8 +412,8 @@ export function OrdersBoard({
         </section>
       )}
 
-      {/* Analytics Row */}
-      <div className={`pos-end ${isKasir ? "" : "barista"}`}>
+      {/* Analytics Row (Pendapatan disembunyikan dari kasir untuk Blind Close) */}
+      <div className="pos-end barista">
         <section className="pos-p2">
           <h2>Menu terlaris hari ini</h2>
           {topMenus.length === 0 ? (
@@ -470,26 +455,6 @@ export function OrdersBoard({
           )}
         </section>
 
-        {isKasir && (
-          <section className="pos-p2">
-            <h2>Pendapatan</h2>
-            <p className="kk-display" style={{ fontSize: "34px", fontWeight: 800, margin: "0 0 10px" }}>
-              {fmtRp(revenueStats.total)}
-            </p>
-            <div className="pos-kr">
-              <span>Tunai</span>
-              <span>{fmtRp(revenueStats.cash)}</span>
-            </div>
-            <div className="pos-kr">
-              <span>QRIS</span>
-              <span>{fmtRp(revenueStats.qris)}</span>
-            </div>
-            <div className="pos-kr">
-              <span>Belum dibayar</span>
-              <span>{fmtRp(revenueStats.unpaid)}</span>
-            </div>
-          </section>
-        )}
       </div>
     </div>
   );

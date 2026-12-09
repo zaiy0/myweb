@@ -8,27 +8,87 @@ import {
   promos,
 } from "@/db/schema";
 import { SEED_MENU } from "@/lib/catalogFallback";
-import { getMissingIngredientsForProduct } from "@/services/posStore";
+import {
+  effectiveProductPrice,
+  getMissingIngredientsForProduct,
+  getSharedStore,
+} from "@/services/posStore";
 import type { ApiSchemas } from "@/types/api";
 import { and, asc, eq, sql } from "drizzle-orm";
+
+function buildRuntimeMenu(): ApiSchemas["MenuResponse"] {
+  const { products: runtimeProducts } = getSharedStore();
+  return {
+    categories: SEED_MENU.categories,
+    option_groups: SEED_MENU.option_groups,
+    products: runtimeProducts
+      .filter((p) => !p.deleted_at)
+      .map((p) => ({
+        id: p.id,
+        category_id: p.category_id,
+        name: p.name,
+        description: p.description,
+        base_price: effectiveProductPrice(p),
+        image_url: p.photo_url || null,
+        available:
+          p.is_available && getMissingIngredientsForProduct(p.id).length === 0,
+        is_best_seller: p.is_best_seller,
+        option_group_ids: p.option_group_ids,
+      })),
+    generated_at: new Date().toISOString(),
+  };
+}
 
 function applyStockAvailability(
   menu: ApiSchemas["MenuResponse"],
 ): ApiSchemas["MenuResponse"] {
+  const { products: runtimeProducts } = getSharedStore();
+  const byId = new Map(runtimeProducts.map((p) => [p.id, p]));
+  const dbIds = new Set(menu.products.map((p) => p.id));
+
+  const merged = menu.products
+    .filter((p) => !byId.get(p.id)?.deleted_at)
+    .map((p) => {
+      const rt = byId.get(p.id);
+      return {
+        ...p,
+        name: rt ? rt.name : p.name,
+        base_price: rt ? effectiveProductPrice(rt) : p.base_price,
+        image_url: rt?.photo_url ? rt.photo_url : p.image_url,
+        available:
+          (rt ? rt.is_available : p.available) &&
+          getMissingIngredientsForProduct(p.id).length === 0,
+        is_best_seller: rt ? rt.is_best_seller : false,
+      };
+    });
+
+  for (const rt of runtimeProducts) {
+    if (!rt.deleted_at && !dbIds.has(rt.id)) {
+      merged.push({
+        id: rt.id,
+        category_id: rt.category_id,
+        name: rt.name,
+        description: rt.description,
+        base_price: effectiveProductPrice(rt),
+        image_url: rt.photo_url || null,
+        available:
+          rt.is_available && getMissingIngredientsForProduct(rt.id).length === 0,
+        is_best_seller: rt.is_best_seller,
+        option_group_ids: rt.option_group_ids,
+      });
+    }
+  }
+
   return {
     ...menu,
-    products: menu.products.map((p) => ({
-      ...p,
-      available:
-        p.available && getMissingIngredientsForProduct(p.id).length === 0,
-    })),
+    products: merged,
     generated_at: new Date().toISOString(),
   };
 }
 
 export async function getV1Menu(): Promise<ApiSchemas["MenuResponse"]> {
   if (!process.env.DATABASE_URL) {
-    return applyStockAvailability(SEED_MENU);
+    return buildRuntimeMenu();
   }
 
   try {
@@ -50,7 +110,7 @@ export async function getV1Menu(): Promise<ApiSchemas["MenuResponse"]> {
     ]);
 
     if (prods.length === 0) {
-      return applyStockAvailability(SEED_MENU);
+      return buildRuntimeMenu();
     }
 
     const itemsByGroup = new Map<string, ApiSchemas["OptionItem"][]>();
@@ -97,7 +157,7 @@ export async function getV1Menu(): Promise<ApiSchemas["MenuResponse"]> {
       })),
     });
   } catch {
-    return applyStockAvailability(SEED_MENU);
+    return buildRuntimeMenu();
   }
 }
 

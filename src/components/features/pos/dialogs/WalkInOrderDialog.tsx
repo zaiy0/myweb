@@ -232,29 +232,45 @@ export function WalkInOrderDialog({
           <div>
             <h3 style={{ margin: "0 0 8px", fontSize: "16px" }}>Menu</h3>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(135px, 1fr))", gap: "8px" }}>
-              {menu.products.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  disabled={!p.available}
-                  onClick={() => startPickProduct(p)}
-                  style={{
-                    border: "1px solid var(--line)",
-                    background: "var(--fld)",
-                    borderRadius: "12px",
-                    padding: "10px",
-                    textAlign: "left",
-                    display: "grid",
-                    gap: "2px",
-                    opacity: p.available ? 1 : 0.45,
-                  }}
-                >
-                  <b style={{ fontSize: "14px" }}>{p.name}</b>
-                  <small style={{ color: "var(--mu)" }}>
-                    {p.available ? fmtRp(p.base_price) : "Habis"}
-                  </small>
-                </button>
-              ))}
+              {menu.products.map((p) => {
+                const isBestSeller = Boolean(
+                  (p as ApiSchemas["Product"] & { is_best_seller?: boolean })
+                    .is_best_seller,
+                );
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    disabled={!p.available}
+                    onClick={() => startPickProduct(p)}
+                    style={{
+                      border: "1px solid var(--line)",
+                      background: "var(--fld)",
+                      borderRadius: "12px",
+                      padding: "10px",
+                      textAlign: "left",
+                      display: "grid",
+                      gap: "4px",
+                      opacity: p.available ? 1 : 0.45,
+                    }}
+                  >
+                    <b style={{ fontSize: "14px" }}>{p.name}</b>
+                    <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                      <small style={{ color: "var(--mu)" }}>
+                        {p.available ? fmtRp(p.base_price) : "Sold Out"}
+                      </small>
+                      {isBestSeller && p.available && (
+                        <span
+                          className="pos-pill"
+                          style={{ background: "#f6d98b", color: "#4d3500", fontSize: "11px" }}
+                        >
+                          Best Seller
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
 

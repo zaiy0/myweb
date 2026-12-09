@@ -1,7 +1,12 @@
 import { IDS, SEED_MENU } from "@/lib/catalogFallback";
-import type { ApiOrderStatus, ApiOrderType, ApiPaymentMethod, ApiSchemas } from "@/types/api";
+import type {
+  ApiOrderStatus,
+  ApiOrderType,
+  ApiPaymentMethod,
+  ApiSchemas,
+} from "@/types/api";
 
-export type IngredientUnit = "g" | "ml" | "pcs" | "kg" | "buah";
+export type IngredientUnit = "g" | "ml" | "pcs" | "kg" | "buah" | "gram" | "lembar";
 export type StockStatus = "ok" | "low" | "out";
 
 export interface IngredientRecord {
@@ -9,10 +14,34 @@ export interface IngredientRecord {
   key: string;
   name: string;
   unit: IngredientUnit;
+  cost_per_unit: number;
   quantity: number;
   capacity: number;
   low_threshold: number;
   updated_at: string;
+}
+
+export interface ProductRecipeItem {
+  ingredient_id: string;
+  qty: number;
+}
+
+export interface UnifiedProductRecord {
+  id: string;
+  category_id: string;
+  category: string;
+  name: string;
+  description: string;
+  price: number;
+  photo_url: string;
+  is_best_seller: boolean;
+  is_available: boolean;
+  is_promo: boolean;
+  discount_percent: number;
+  option_group_ids: string[];
+  recipe: ProductRecipeItem[];
+  cost_price: number;
+  deleted_at: string | null;
 }
 
 export interface StockLogRecord {
@@ -20,7 +49,7 @@ export interface StockLogRecord {
   ingredient_id: string;
   ingredient_name: string;
   unit: IngredientUnit;
-  type: "in" | "count" | "empty" | "created" | "consumed";
+  type: "in" | "count" | "empty" | "created" | "consumed" | "waste";
   previous_qty?: number;
   quantity: number;
   balance_after: number;
@@ -75,8 +104,51 @@ export interface UnifiedOrder {
   completed_at?: string;
 }
 
-/** Resep takaran bahan per porsi produk (berdasarkan product_id). */
-export const PRODUCT_RECIPES: Record<string, Record<string, number>> = {
+export function effectiveProductPrice(
+  p: Pick<UnifiedProductRecord, "price" | "is_promo" | "discount_percent">,
+): number {
+  if (!p.is_promo || p.discount_percent <= 0) return p.price;
+  return Math.round((p.price * (1 - p.discount_percent / 100)) / 100) * 100;
+}
+
+export function computeRecipeCost(
+  ingredients: IngredientRecord[],
+  recipe: ProductRecipeItem[],
+): number {
+  return Math.round(
+    recipe.reduce((acc, item) => {
+      const ing = ingredients.find((i) => i.id === item.ingredient_id);
+      return acc + item.qty * (ing ? ing.cost_per_unit : 0);
+    }, 0),
+  );
+}
+
+const SEED_INGREDIENT_RAW: [
+  string,
+  string,
+  IngredientUnit,
+  number,
+  number,
+  number,
+  number,
+][] = [
+  // [key, name, unit, cost_per_unit, quantity, capacity, low_threshold]
+  ["ko", "Biji kopi", "g", 260, 2400, 5000, 500],
+  ["su", "Susu segar", "ml", 18, 6000, 10000, 1500],
+  ["ar", "Gula aren", "ml", 25, 800, 2000, 300],
+  ["gc", "Gula cair", "ml", 15, 1200, 3000, 300],
+  ["ma", "Bubuk matcha", "g", 600, 80, 500, 100],
+  ["ck", "Sirup cokelat", "ml", 40, 0, 1500, 300],
+  ["te", "Teh hitam", "g", 80, 700, 1500, 200],
+  ["le", "Lemon", "buah", 2500, 18, 40, 6],
+  ["es", "Es batu", "kg", 3000, 14, 30, 4],
+  ["cr", "Croissant", "pcs", 9000, 3, 24, 4],
+  ["rt", "Roti tawar", "pcs", 1100, 24, 60, 6],
+  ["bo", "Boba", "g", 50, 900, 2000, 300],
+  ["cu", "Gelas dan tutup", "pcs", 900, 160, 400, 40],
+];
+
+const SEED_RECIPES_BY_KEY: Record<string, Record<string, number>> = {
   [IDS.p1]: { ko: 18, su: 150, ar: 25, es: 0.1, cu: 1 },
   [IDS.p2]: { ko: 18, es: 0.1, cu: 1 },
   [IDS.p3]: { ko: 18, su: 180, cu: 1 },
@@ -87,37 +159,66 @@ export const PRODUCT_RECIPES: Record<string, Record<string, number>> = {
   [IDS.p8]: { rt: 2, ck: 20 },
 };
 
+const BEST_SELLER_IDS = new Set<string>([IDS.p1, IDS.p5]);
+
 function createInitialIngredients(): IngredientRecord[] {
   const now = new Date().toISOString();
-  const raw: [string, string, IngredientUnit, number, number, number][] = [
-    ["ko", "Biji kopi", "g", 2400, 5000, 500],
-    ["su", "Susu segar", "ml", 6000, 10000, 1500],
-    ["ar", "Gula aren", "ml", 800, 2000, 300],
-    ["gc", "Gula cair", "ml", 1200, 3000, 300],
-    ["ma", "Bubuk matcha", "g", 80, 500, 100],
-    ["ck", "Sirup cokelat", "ml", 0, 1500, 300],
-    ["te", "Teh hitam", "g", 700, 1500, 200],
-    ["le", "Lemon", "buah", 18, 40, 6],
-    ["es", "Es batu", "kg", 14, 30, 4],
-    ["cr", "Croissant", "pcs", 3, 24, 4],
-    ["rt", "Roti tawar", "pcs", 24, 60, 6],
-    ["bo", "Boba", "g", 900, 2000, 300],
-    ["cu", "Gelas dan tutup", "pcs", 160, 400, 40],
-  ];
-  return raw.map(([key, name, unit, quantity, capacity, low_threshold], i) => ({
-    id: `0d1c8f6e-2f5b-4e8e-9d1a-6b2d3a1f05${String(i + 1).padStart(2, "0")}`,
-    key,
-    name,
-    unit,
-    quantity,
-    capacity,
-    low_threshold,
-    updated_at: now,
-  }));
+  return SEED_INGREDIENT_RAW.map(
+    ([key, name, unit, cost_per_unit, quantity, capacity, low_threshold], i) => ({
+      id: `0d1c8f6e-2f5b-4e8e-9d1a-6b2d3a1f05${String(i + 1).padStart(2, "0")}`,
+      key,
+      name,
+      unit,
+      cost_per_unit,
+      quantity,
+      capacity,
+      low_threshold,
+      updated_at: now,
+    }),
+  );
 }
 
-interface SharedRuntimeStore {
+function createInitialProducts(
+  ingredients: IngredientRecord[],
+): UnifiedProductRecord[] {
+  const ingIdByKey = new Map(ingredients.map((i) => [i.key, i.id]));
+  const catNameById = new Map(
+    SEED_MENU.categories.map((c) => [c.id ?? "", c.name ?? "Kopi"]),
+  );
+
+  return SEED_MENU.products.map((p) => {
+    const rawRec = SEED_RECIPES_BY_KEY[p.id] ?? {};
+    const recipe: ProductRecipeItem[] = Object.entries(rawRec)
+      .map(([key, qty]) => {
+        const ingredient_id = ingIdByKey.get(key);
+        return ingredient_id ? { ingredient_id, qty } : null;
+      })
+      .filter((x): x is ProductRecipeItem => x !== null);
+
+    const categoryId = p.category_id ?? IDS.catKopi;
+    return {
+      id: p.id,
+      category_id: categoryId,
+      category: catNameById.get(categoryId) ?? "Kopi",
+      name: p.name,
+      description: p.description ?? "",
+      price: p.base_price,
+      photo_url: p.image_url ?? "",
+      is_best_seller: BEST_SELLER_IDS.has(p.id),
+      is_available: p.available,
+      is_promo: false,
+      discount_percent: 0,
+      option_group_ids: p.option_group_ids ?? [],
+      recipe,
+      cost_price: computeRecipeCost(ingredients, recipe),
+      deleted_at: null,
+    };
+  });
+}
+
+export interface SharedRuntimeStore {
   ingredients: IngredientRecord[];
+  products: UnifiedProductRecord[];
   stockLogs: StockLogRecord[];
   orders: UnifiedOrder[];
   idempotency: Map<string, ApiSchemas["OrderCreated"]>;
@@ -128,27 +229,42 @@ const globalForStore = globalThis as unknown as {
   __kopiKamiStore?: SharedRuntimeStore;
 };
 
-export function getSharedStore(): SharedRuntimeStore {
-  if (!globalForStore.__kopiKamiStore) {
-    globalForStore.__kopiKamiStore = {
-      ingredients: createInitialIngredients(),
-      stockLogs: [],
-      orders: [],
-      idempotency: new Map(),
-      seq: 0,
-    };
-  }
-  return globalForStore.__kopiKamiStore;
-}
-
-export function resetSharedStoreForTest(): void {
-  globalForStore.__kopiKamiStore = {
-    ingredients: createInitialIngredients(),
+function createFreshSharedStore(): SharedRuntimeStore {
+  const ingredients = createInitialIngredients();
+  return {
+    ingredients,
+    products: createInitialProducts(ingredients),
     stockLogs: [],
     orders: [],
     idempotency: new Map(),
     seq: 0,
   };
+}
+
+export function getSharedStore(): SharedRuntimeStore {
+  if (!globalForStore.__kopiKamiStore) {
+    globalForStore.__kopiKamiStore = createFreshSharedStore();
+  }
+  return globalForStore.__kopiKamiStore;
+}
+
+export function resetSharedStoreForTest(): void {
+  globalForStore.__kopiKamiStore = createFreshSharedStore();
+}
+
+export function resolveCategoryId(categoryName: string): string {
+  const lower = categoryName.trim().toLowerCase();
+  const matched = SEED_MENU.categories.find(
+    (c) => (c.name ?? "").toLowerCase() === lower,
+  );
+  if (matched?.id) return matched.id;
+  if (lower.includes("makan") || lower.includes("snack") || lower.includes("roti")) {
+    return IDS.catSnack;
+  }
+  if (lower.includes("non") || lower.includes("teh") || lower.includes("matcha")) {
+    return IDS.catNonKopi;
+  }
+  return IDS.catKopi;
 }
 
 export function getIngredientStatus(ing: IngredientRecord): StockStatus {
@@ -158,13 +274,13 @@ export function getIngredientStatus(ing: IngredientRecord): StockStatus {
 }
 
 export function getMissingIngredientsForProduct(productId: string): string[] {
-  const recipe = PRODUCT_RECIPES[productId];
-  if (!recipe) return [];
-  const { ingredients } = getSharedStore();
+  const { ingredients, products } = getSharedStore();
+  const product = products.find((p) => p.id === productId);
+  if (!product || product.recipe.length === 0) return [];
   const missing: string[] = [];
-  for (const [key, need] of Object.entries(recipe)) {
-    const ing = ingredients.find((i) => i.key === key);
-    if (ing && ing.quantity < need) {
+  for (const item of product.recipe) {
+    const ing = ingredients.find((i) => i.id === item.ingredient_id);
+    if (ing && ing.quantity < item.qty) {
       missing.push(ing.name);
     }
   }
@@ -172,18 +288,21 @@ export function getMissingIngredientsForProduct(productId: string): string[] {
 }
 
 export function getMissingIngredientsForOrder(order: UnifiedOrder): string[] {
-  const { ingredients } = getSharedStore();
-  const totalNeed: Record<string, number> = {};
+  const { ingredients, products } = getSharedStore();
+  const totalNeed = new Map<string, number>();
   for (const line of order.items) {
-    const recipe = PRODUCT_RECIPES[line.product_id];
-    if (!recipe) continue;
-    for (const [key, qty] of Object.entries(recipe)) {
-      totalNeed[key] = (totalNeed[key] ?? 0) + qty * line.qty;
+    const product = products.find((p) => p.id === line.product_id);
+    if (!product) continue;
+    for (const item of product.recipe) {
+      totalNeed.set(
+        item.ingredient_id,
+        (totalNeed.get(item.ingredient_id) ?? 0) + item.qty * line.qty,
+      );
     }
   }
   const missing: string[] = [];
-  for (const [key, need] of Object.entries(totalNeed)) {
-    const ing = ingredients.find((i) => i.key === key);
+  for (const [ingId, need] of totalNeed.entries()) {
+    const ing = ingredients.find((i) => i.id === ingId);
     if (ing && ing.quantity < need) {
       missing.push(ing.name);
     }
@@ -191,22 +310,33 @@ export function getMissingIngredientsForOrder(order: UnifiedOrder): string[] {
   return missing;
 }
 
-export function getProductsUsingIngredient(ingredientKey: string): string[] {
-  return SEED_MENU.products
-    .filter((p) => Boolean(PRODUCT_RECIPES[p.id]?.[ingredientKey]))
+export function getProductsUsingIngredient(ingredientId: string): string[] {
+  const { products } = getSharedStore();
+  return products
+    .filter(
+      (p) =>
+        !p.deleted_at &&
+        p.recipe.some((r) => r.ingredient_id === ingredientId),
+    )
     .map((p) => p.name);
 }
 
 export function toIngredientView(ing: IngredientRecord): ApiSchemas["Ingredient"] {
+  const unit: ApiSchemas["Ingredient"]["unit"] =
+    ing.unit === "gram"
+      ? "g"
+      : ing.unit === "lembar"
+        ? "pcs"
+        : ing.unit;
   return {
     id: ing.id,
     name: ing.name,
-    unit: ing.unit,
+    unit,
     quantity: ing.quantity,
     capacity: ing.capacity,
     low_threshold: ing.low_threshold,
     status: getIngredientStatus(ing),
-    used_by: getProductsUsingIngredient(ing.key),
+    used_by: getProductsUsingIngredient(ing.id),
     updated_at: ing.updated_at,
   };
 }

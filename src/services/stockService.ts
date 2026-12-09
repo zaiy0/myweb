@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { ApiException } from "@/lib/apiResponse";
-import { SEED_MENU } from "@/lib/catalogFallback";
 import type { PosSession } from "@/lib/googleAuth";
 import { assertPosPermission } from "@/services/posOrderService";
 import {
@@ -22,19 +21,19 @@ export const createIngredientSchema = z.object({
 
 export function getStockSnapshot(session: PosSession | null) {
   assertPosPermission(session, "stock.view");
-  const { ingredients, stockLogs } = getSharedStore();
+  const { ingredients, products, stockLogs } = getSharedStore();
 
-  const availability: ApiSchemas["MenuAvailability"][] = SEED_MENU.products.map(
-    (p) => {
+  const availability: ApiSchemas["MenuAvailability"][] = products
+    .filter((p) => !p.deleted_at)
+    .map((p) => {
       const missing = getMissingIngredientsForProduct(p.id);
       return {
         product_id: p.id,
         name: p.name,
-        available: missing.length === 0,
+        available: p.is_available && missing.length === 0,
         missing_ingredients: missing,
       };
-    },
-  );
+    });
 
   return {
     ingredients: ingredients.map(toIngredientView),
@@ -136,6 +135,7 @@ export function createNewIngredient(
     key: `custom_${Date.now()}`,
     name: input.name,
     unit: input.unit,
+    cost_per_unit: 0,
     quantity: input.quantity,
     capacity: Math.max(input.quantity, 1),
     low_threshold:

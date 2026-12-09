@@ -1,4 +1,13 @@
 import { hashSecret, type AdminRole } from "@/lib/adminAuth";
+import {
+  effectiveProductPrice,
+  getSharedStore,
+  type IngredientRecord,
+  type ProductRecipeItem,
+  type UnifiedProductRecord,
+} from "@/services/posStore";
+
+export type { ProductRecipeItem };
 
 export interface AdminUserRecord {
   id: string;
@@ -30,25 +39,21 @@ export interface AdminIngredientRecord {
   updated_at: string;
 }
 
-export interface ProductRecipeItem {
-  ingredient_id: string;
-  qty: number;
-}
-
-export interface AdminProductRecord {
-  id: string;
-  name: string;
-  category: string;
-  price: number;
-  photo_url: string;
-  is_best_seller: boolean;
-  is_available: boolean;
-  is_promo: boolean;
-  discount_percent: number;
-  recipe: ProductRecipeItem[];
-  cost_price: number;
-  deleted_at: string | null;
-}
+export type AdminProductRecord = Pick<
+  UnifiedProductRecord,
+  | "id"
+  | "name"
+  | "category"
+  | "price"
+  | "photo_url"
+  | "is_best_seller"
+  | "is_available"
+  | "is_promo"
+  | "discount_percent"
+  | "recipe"
+  | "cost_price"
+  | "deleted_at"
+>;
 
 export interface AdminSaleItemSnapshot {
   product_id: string;
@@ -93,8 +98,6 @@ export interface AdminWasteRecord {
 export interface AdminRuntimeStore {
   seq: number;
   users: AdminUserRecord[];
-  ingredients: AdminIngredientRecord[];
-  products: AdminProductRecord[];
   sales: AdminSaleRecord[];
   shifts: AdminShiftRecord[];
   waste: AdminWasteRecord[];
@@ -126,26 +129,41 @@ function createRng(seed: number): () => number {
   };
 }
 
-export function effectiveProductPrice(p: Pick<AdminProductRecord, "price" | "is_promo" | "discount_percent">): number {
-  if (!p.is_promo) return p.price;
-  return Math.round((p.price * (1 - p.discount_percent / 100)) / 100) * 100;
+export function toAdminIngredient(ing: IngredientRecord): AdminIngredientRecord {
+  return {
+    id: ing.id,
+    name: ing.name,
+    unit: ing.unit,
+    cost_per_unit: ing.cost_per_unit,
+    current_stock: ing.quantity,
+    min_stock: ing.low_threshold,
+    updated_at: ing.updated_at,
+  };
 }
 
-export function computeRecipeCost(
-  ingredients: AdminIngredientRecord[],
-  recipe: ProductRecipeItem[],
-): number {
-  return Math.round(
-    recipe.reduce((acc, item) => {
-      const ing = ingredients.find((i) => i.id === item.ingredient_id);
-      return acc + item.qty * (ing ? ing.cost_per_unit : 0);
-    }, 0),
-  );
+export function toAdminProduct(p: UnifiedProductRecord): AdminProductRecord {
+  return {
+    id: p.id,
+    name: p.name,
+    category: p.category,
+    price: p.price,
+    photo_url: p.photo_url,
+    is_best_seller: p.is_best_seller,
+    is_available: p.is_available,
+    is_promo: p.is_promo,
+    discount_percent: p.discount_percent,
+    recipe: p.recipe,
+    cost_price: p.cost_price,
+    deleted_at: p.deleted_at,
+  };
 }
 
 function createSeedAdminStore(): AdminRuntimeStore {
   const r = createRng(20261208);
   const nowIso = new Date().toISOString();
+  const shared = getSharedStore();
+  const products = shared.products;
+  const ingredients = shared.ingredients;
 
   const users: AdminUserRecord[] = [
     {
@@ -190,166 +208,13 @@ function createSeedAdminStore(): AdminRuntimeStore {
     },
   ];
 
-  const ingredients: AdminIngredientRecord[] = [
-    { id: "i1", name: "Biji kopi", unit: "gram", cost_per_unit: 260, current_stock: 4200, min_stock: 1500, updated_at: nowIso },
-    { id: "i2", name: "Susu UHT", unit: "ml", cost_per_unit: 18, current_stock: 9000, min_stock: 4000, updated_at: nowIso },
-    { id: "i3", name: "Gula aren cair", unit: "ml", cost_per_unit: 25, current_stock: 2200, min_stock: 800, updated_at: nowIso },
-    { id: "i4", name: "Bubuk matcha", unit: "gram", cost_per_unit: 600, current_stock: 120, min_stock: 150, updated_at: nowIso },
-    { id: "i5", name: "Sirup cokelat", unit: "ml", cost_per_unit: 40, current_stock: 350, min_stock: 500, updated_at: nowIso },
-    { id: "i6", name: "Croissant", unit: "pcs", cost_per_unit: 9000, current_stock: 18, min_stock: 6, updated_at: nowIso },
-    { id: "i7", name: "Es batu", unit: "gram", cost_per_unit: 3, current_stock: 20000, min_stock: 5000, updated_at: nowIso },
-    { id: "i8", name: "Gelas dan tutup", unit: "pcs", cost_per_unit: 900, current_stock: 320, min_stock: 100, updated_at: nowIso },
-    { id: "i9", name: "Teh celup", unit: "pcs", cost_per_unit: 400, current_stock: 90, min_stock: 30, updated_at: nowIso },
-    { id: "i10", name: "Lemon", unit: "pcs", cost_per_unit: 2500, current_stock: 20, min_stock: 8, updated_at: nowIso },
-    { id: "i11", name: "Roti tawar", unit: "lembar", cost_per_unit: 1100, current_stock: 60, min_stock: 20, updated_at: nowIso },
-  ];
-
-  const rawProducts: Omit<AdminProductRecord, "cost_price" | "deleted_at">[] = [
-    {
-      id: "m1",
-      name: "Kopi Susu Gula Aren",
-      category: "Kopi",
-      price: 18000,
-      photo_url: "",
-      is_best_seller: true,
-      is_available: true,
-      is_promo: false,
-      discount_percent: 0,
-      recipe: [
-        { ingredient_id: "i1", qty: 18 },
-        { ingredient_id: "i2", qty: 120 },
-        { ingredient_id: "i3", qty: 20 },
-        { ingredient_id: "i7", qty: 80 },
-        { ingredient_id: "i8", qty: 1 },
-      ],
-    },
-    {
-      id: "m2",
-      name: "Cappuccino",
-      category: "Kopi",
-      price: 20000,
-      photo_url: "",
-      is_best_seller: false,
-      is_available: true,
-      is_promo: true,
-      discount_percent: 10,
-      recipe: [
-        { ingredient_id: "i1", qty: 18 },
-        { ingredient_id: "i2", qty: 150 },
-        { ingredient_id: "i8", qty: 1 },
-      ],
-    },
-    {
-      id: "m3",
-      name: "Americano",
-      category: "Kopi",
-      price: 15000,
-      photo_url: "",
-      is_best_seller: false,
-      is_available: true,
-      is_promo: false,
-      discount_percent: 0,
-      recipe: [
-        { ingredient_id: "i1", qty: 18 },
-        { ingredient_id: "i7", qty: 100 },
-        { ingredient_id: "i8", qty: 1 },
-      ],
-    },
-    {
-      id: "m4",
-      name: "Matcha Latte",
-      category: "Non-kopi",
-      price: 22000,
-      photo_url: "",
-      is_best_seller: true,
-      is_available: true,
-      is_promo: false,
-      discount_percent: 0,
-      recipe: [
-        { ingredient_id: "i4", qty: 5 },
-        { ingredient_id: "i2", qty: 150 },
-        { ingredient_id: "i3", qty: 10 },
-        { ingredient_id: "i7", qty: 80 },
-        { ingredient_id: "i8", qty: 1 },
-      ],
-    },
-    {
-      id: "m5",
-      name: "Mocha Frappe",
-      category: "Kopi",
-      price: 26000,
-      photo_url: "",
-      is_best_seller: false,
-      is_available: false,
-      is_promo: false,
-      discount_percent: 0,
-      recipe: [
-        { ingredient_id: "i1", qty: 18 },
-        { ingredient_id: "i2", qty: 100 },
-        { ingredient_id: "i5", qty: 30 },
-        { ingredient_id: "i7", qty: 150 },
-        { ingredient_id: "i8", qty: 1 },
-      ],
-    },
-    {
-      id: "m6",
-      name: "Teh Lemon",
-      category: "Non-kopi",
-      price: 14000,
-      photo_url: "",
-      is_best_seller: false,
-      is_available: true,
-      is_promo: false,
-      discount_percent: 0,
-      recipe: [
-        { ingredient_id: "i9", qty: 1 },
-        { ingredient_id: "i10", qty: 0.25 },
-        { ingredient_id: "i7", qty: 80 },
-        { ingredient_id: "i8", qty: 1 },
-      ],
-    },
-    {
-      id: "m7",
-      name: "Croissant Butter",
-      category: "Makanan",
-      price: 16000,
-      photo_url: "",
-      is_best_seller: false,
-      is_available: true,
-      is_promo: false,
-      discount_percent: 0,
-      recipe: [{ ingredient_id: "i6", qty: 1 }],
-    },
-    {
-      id: "m8",
-      name: "Roti Bakar Cokelat",
-      category: "Makanan",
-      price: 14000,
-      photo_url: "",
-      is_best_seller: false,
-      is_available: true,
-      is_promo: false,
-      discount_percent: 0,
-      recipe: [
-        { ingredient_id: "i11", qty: 2 },
-        { ingredient_id: "i5", qty: 20 },
-      ],
-    },
-  ];
-
-  const products: AdminProductRecord[] = rawProducts.map((p) => ({
-    ...p,
-    cost_price: computeRecipeCost(ingredients, p.recipe),
-    deleted_at: null,
-  }));
-
   const sales: AdminSaleRecord[] = [];
   const shifts: AdminShiftRecord[] = [];
   let seq = 0;
 
   const weights = [0.26, 0.13, 0.12, 0.1, 0.08, 0.07, 0.12, 0.06];
   const dowFactor = [1.25, 0.85, 0.85, 0.9, 0.95, 1.1, 1.3];
-  const pickProduct = (): AdminProductRecord => {
+  const pickProduct = (): UnifiedProductRecord => {
     const x = r();
     let acc = 0;
     for (let i = 0; i < products.length; i++) {
@@ -437,12 +302,16 @@ function createSeedAdminStore(): AdminRuntimeStore {
     shifts.push(sh);
   }
 
+  const susuId = ingredients.find((i) => i.key === "su")?.id ?? ingredients[0]!.id;
+  const matchaId = ingredients.find((i) => i.key === "ma")?.id ?? ingredients[0]!.id;
+  const croissantId = ingredients.find((i) => i.key === "cr")?.id ?? ingredients[0]!.id;
+
   const waste: AdminWasteRecord[] = [
     {
       id: "w1",
       ts: Date.now() - 3 * 3_600_000,
       reported_by: "Dimas Saputra",
-      ingredient_id: "i2",
+      ingredient_id: susuId,
       qty: 500,
       reason: "Kadaluarsa, kemasan menggembung",
       status: "pending",
@@ -451,7 +320,7 @@ function createSeedAdminStore(): AdminRuntimeStore {
       id: "w2",
       ts: Date.now() - 5 * 3_600_000,
       reported_by: "Rina Kusuma",
-      ingredient_id: "i4",
+      ingredient_id: matchaId,
       qty: 10,
       reason: "Tumpah saat menakar",
       status: "pending",
@@ -460,14 +329,14 @@ function createSeedAdminStore(): AdminRuntimeStore {
       id: "w3",
       ts: startOfDayMs(1) + 15 * 3_600_000,
       reported_by: "Budi Hartono",
-      ingredient_id: "i6",
+      ingredient_id: croissantId,
       qty: 2,
       reason: "Basi",
       status: "approved",
     },
   ];
 
-  return { seq, users, ingredients, products, sales, shifts, waste };
+  return { seq, users, sales, shifts, waste };
 }
 
 const globalForAdminStore = globalThis as unknown as {

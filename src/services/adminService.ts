@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   canAccessAdmin,
   hashSecret,
@@ -7,11 +8,12 @@ import {
   type AdminSession,
 } from "@/lib/adminAuth";
 import { ApiException } from "@/lib/apiResponse";
+import { IDS } from "@/lib/catalogFallback";
 import {
-  computeRecipeCost,
-  effectiveProductPrice,
   getAdminStore,
   startOfDayMs,
+  toAdminIngredient,
+  toAdminProduct,
   toPublicUser,
   type AdminIngredientRecord,
   type AdminProductRecord,
@@ -20,7 +22,14 @@ import {
   type AdminUserPublic,
   type AdminWasteRecord,
 } from "@/services/adminStore";
-import { getSharedStore } from "@/services/posStore";
+import {
+  computeRecipeCost,
+  effectiveProductPrice,
+  getSharedStore,
+  resolveCategoryId,
+  type IngredientUnit,
+  type UnifiedProductRecord,
+} from "@/services/posStore";
 import { z } from "zod";
 
 function assertAdmin(session: AdminSession | null): AdminSession {
@@ -49,16 +58,16 @@ function assertOwner(session: AdminSession | null): AdminSession {
   return s;
 }
 
-/** Aturan 2: Hitung ulang cost_price (HPP) semua menu yang memakai bahan ini */
+/** Hitung ulang cost_price (HPP) semua menu yang memakai bahan ini */
 export function recalculateProductCosts(ingredientId?: string): number {
-  const store = getAdminStore();
+  const shared = getSharedStore();
   let updated = 0;
-  for (const product of store.products) {
+  for (const product of shared.products) {
     if (
       !ingredientId ||
       product.recipe.some((r) => r.ingredient_id === ingredientId)
     ) {
-      const nextCost = computeRecipeCost(store.ingredients, product.recipe);
+      const nextCost = computeRecipeCost(shared.ingredients, product.recipe);
       if (nextCost !== product.cost_price) {
         product.cost_price = nextCost;
         updated++;
@@ -68,19 +77,19 @@ export function recalculateProductCosts(ingredientId?: string): number {
   return updated;
 }
 
-/** Gabungkan penjualan historis adminStore dengan transaksi live dari posStore */
+/** Gabungkan penjualan historis dengan transaksi live dari Web Pembeli & POS */
 function getCombinedSales(): AdminSaleRecord[] {
   const adminStore = getAdminStore();
-  const posStore = getSharedStore();
+  const shared = getSharedStore();
 
-  const liveSales: AdminSaleRecord[] = posStore.orders
+  const liveSales: AdminSaleRecord[] = shared.orders
     .filter((o) => o.status !== "pending_payment")
     .map((o) => {
       const items = o.items.map((it) => {
-        const matched = adminStore.products.find(
-          (p) => p.name.toLowerCase() === it.product_name.toLowerCase(),
-        );
-        const costSnap = matched ? matched.cost_price : Math.round(it.unit_price * 0.4);
+        const matched = shared.products.find((p) => p.id === it.product_id);
+        const costSnap = matched
+          ? matched.cost_price
+          : Math.round(it.unit_price * 0.4);
         return {
           product_id: it.product_id,
           name: it.product_name,
@@ -114,18 +123,15 @@ const LoginSchema = z.object({
 export function authenticateAdmin(raw: unknown): Omit<AdminSession, "exp"> {
   const { email, password } = LoginSchema.parse(raw);
   const normalized = email.trim().toLowerCase();
-  const store = getAdminStore();
-  const user = store.users.find((u) => u.email.toLowerCase() === normalized);
+  const user = getAdminStore().users.find(
+    (u) => u.email.toLowerCase() === normalized,
+  );
 
   if (!user || !verifySecret(password, user.password_hash)) {
     throw new ApiException("unauthorized", "Email atau password salah.", 401);
   }
   if (!user.is_active) {
-    throw new ApiException(
-      "forbidden",
-      "Akun nonaktif. Hubungi Owner.",
-      403,
-    );
+    throw new ApiException("forbidden", "Akun nonaktif. Hubungi Owner.", 403);
   }
   if (user.role === "barista") {
     throw new ApiException(
@@ -161,7 +167,8 @@ export function getAdminDashboard(
   session: AdminSession | null,
 ): AdminDashboardResponse {
   assertAdmin(session);
-  const store = getAdminStore();
+  const adminStore = getAdminStore();
+  const shared = getSharedStore();
   const allSales = getCombinedSales();
   const todayStart = startOfDayMs(0);
   const now = Date.now() + 1;
@@ -201,11 +208,16 @@ export function getAdminDashboard(
     today_cogs: todayCogs,
     today_net_profit: todayNetProfit,
     today_margin_pct:
-      todayRevenue > 0 ? Math.round((todayNetProfit / todayRevenue) * 1000) / 10 : 0,
+      todayRevenue > 0
+        ? Math.round((todayNetProfit / todayRevenue) * 1000) / 10
+        : 0,
     today_transactions: todayPaid.length,
     top_menu: topEntry ? { name: topEntry[0], qty: topEntry[1] } : null,
-    low_stock: store.ingredients.filter((i) => i.current_stock <= i.min_stock),
-    pending_waste_count: store.waste.filter((w) => w.status === "pending").length,
+    low_stock: shared.ingredients
+      .filter((i) => i.quantity <= i.low_threshold)
+      .map(toAdminIngredient),
+    pending_waste_count: adminStore.waste.filter((w) => w.status === "pending")
+      .length,
     sales_7_days: sales7Days,
   };
 }
@@ -233,10 +245,10 @@ export function listAdminProducts(
   session: AdminSession | null,
 ): { products: AdminProductRecord[]; ingredients: AdminIngredientRecord[] } {
   assertAdmin(session);
-  const store = getAdminStore();
+  const shared = getSharedStore();
   return {
-    products: store.products.filter((p) => !p.deleted_at),
-    ingredients: store.ingredients,
+    products: shared.products.filter((p) => !p.deleted_at).map(toAdminProduct),
+    ingredients: shared.ingredients.map(toAdminIngredient),
   };
 }
 
@@ -246,30 +258,39 @@ export function createAdminProduct(
 ): AdminProductRecord {
   assertAdmin(session);
   const data = ProductUpsertSchema.parse(raw);
-  if (data.is_promo && (data.discount_percent <= 0 || data.discount_percent >= 100)) {
+  if (
+    data.is_promo &&
+    (data.discount_percent <= 0 || data.discount_percent >= 100)
+  ) {
     throw new ApiException(
       "validation_failed",
       "Diskon promo harus antara 1% dan 99%.",
       400,
     );
   }
-  const store = getAdminStore();
-  const product: AdminProductRecord = {
-    id: `m-${Date.now()}`,
-    name: data.name,
+  const shared = getSharedStore();
+  const categoryId = resolveCategoryId(data.category);
+  const isFood = categoryId === IDS.catSnack;
+
+  const product: UnifiedProductRecord = {
+    id: randomUUID(),
+    category_id: categoryId,
     category: data.category,
+    name: data.name,
+    description: "",
     price: Math.round(data.price),
     photo_url: data.photo_url ?? "",
     is_best_seller: data.is_best_seller,
     is_available: data.is_available,
     is_promo: data.is_promo,
     discount_percent: data.is_promo ? data.discount_percent : 0,
+    option_group_ids: isFood ? [] : [IDS.grpSuhu, IDS.grpGula, IDS.grpTop],
     recipe: data.recipe,
-    cost_price: computeRecipeCost(store.ingredients, data.recipe),
+    cost_price: computeRecipeCost(shared.ingredients, data.recipe),
     deleted_at: null,
   };
-  store.products.push(product);
-  return product;
+  shared.products.push(product);
+  return toAdminProduct(product);
 }
 
 export function updateAdminProduct(
@@ -279,22 +300,26 @@ export function updateAdminProduct(
 ): AdminProductRecord {
   assertAdmin(session);
   const data = ProductUpsertSchema.parse(raw);
-  if (data.is_promo && (data.discount_percent <= 0 || data.discount_percent >= 100)) {
+  if (
+    data.is_promo &&
+    (data.discount_percent <= 0 || data.discount_percent >= 100)
+  ) {
     throw new ApiException(
       "validation_failed",
       "Diskon promo harus antara 1% dan 99%.",
       400,
     );
   }
-  const store = getAdminStore();
-  const product = store.products.find((p) => p.id === id && !p.deleted_at);
+  const shared = getSharedStore();
+  const product = shared.products.find((p) => p.id === id && !p.deleted_at);
   if (!product) {
     throw new ApiException("not_found", "Menu tidak ditemukan.", 404);
   }
 
   Object.assign(product, {
-    name: data.name,
+    category_id: resolveCategoryId(data.category),
     category: data.category,
+    name: data.name,
     price: Math.round(data.price),
     photo_url: data.photo_url ?? product.photo_url,
     is_best_seller: data.is_best_seller,
@@ -302,19 +327,19 @@ export function updateAdminProduct(
     is_promo: data.is_promo,
     discount_percent: data.is_promo ? data.discount_percent : 0,
     recipe: data.recipe,
-    cost_price: computeRecipeCost(store.ingredients, data.recipe),
+    cost_price: computeRecipeCost(shared.ingredients, data.recipe),
   });
-  return product;
+  return toAdminProduct(product);
 }
 
-/** Aturan 1: Soft Delete — tidak pernah menghapus permanen agar laporan transaksi lama tetap utuh */
+/** Soft Delete — tidak pernah menghapus permanen agar laporan transaksi lama tetap utuh */
 export function softDeleteAdminProduct(
   session: AdminSession | null,
   id: string,
 ): { id: string; deleted_at: string } {
   assertAdmin(session);
-  const store = getAdminStore();
-  const product = store.products.find((p) => p.id === id && !p.deleted_at);
+  const shared = getSharedStore();
+  const product = shared.products.find((p) => p.id === id && !p.deleted_at);
   if (!product) {
     throw new ApiException("not_found", "Menu tidak ditemukan.", 404);
   }
@@ -345,19 +370,36 @@ const ReviewWasteSchema = z.object({
   status: z.enum(["approved", "rejected"]),
 });
 
+function normalizeUnit(unit: string): IngredientUnit {
+  const u = unit.trim().toLowerCase();
+  if (
+    u === "g" ||
+    u === "ml" ||
+    u === "pcs" ||
+    u === "kg" ||
+    u === "buah" ||
+    u === "gram" ||
+    u === "lembar"
+  ) {
+    return u;
+  }
+  return "pcs";
+}
+
 export function listAdminInventory(session: AdminSession | null): {
   ingredients: AdminIngredientRecord[];
   waste: (AdminWasteRecord & { ingredient_name: string; unit: string })[];
 } {
   assertAdmin(session);
-  const store = getAdminStore();
+  const adminStore = getAdminStore();
+  const shared = getSharedStore();
   return {
-    ingredients: store.ingredients,
-    waste: [...store.waste]
+    ingredients: shared.ingredients.map(toAdminIngredient),
+    waste: [...adminStore.waste]
       .sort((a, b) => b.ts - a.ts)
       .slice(0, 40)
       .map((w) => {
-        const ing = store.ingredients.find((i) => i.id === w.ingredient_id);
+        const ing = shared.ingredients.find((i) => i.id === w.ingredient_id);
         return {
           ...w,
           ingredient_name: ing?.name ?? "Bahan",
@@ -371,20 +413,35 @@ export function createAdminIngredient(
   session: AdminSession | null,
   raw: unknown,
 ): AdminIngredientRecord {
-  assertAdmin(session);
+  const actor = assertAdmin(session);
   const data = IngredientCreateSchema.parse(raw);
-  const store = getAdminStore();
-  const ing: AdminIngredientRecord = {
-    id: `i-${Date.now()}`,
+  const shared = getSharedStore();
+  const nowIso = new Date().toISOString();
+  const ing = {
+    id: randomUUID(),
+    key: `ing_${Date.now()}`,
     name: data.name,
-    unit: data.unit,
+    unit: normalizeUnit(data.unit),
     cost_per_unit: data.cost_per_unit,
-    current_stock: data.current_stock,
-    min_stock: data.min_stock,
-    updated_at: new Date().toISOString(),
+    quantity: data.current_stock,
+    capacity: Math.max(data.current_stock, data.min_stock * 3, 1),
+    low_threshold: data.min_stock,
+    updated_at: nowIso,
   };
-  store.ingredients.push(ing);
-  return ing;
+  shared.ingredients.push(ing);
+  shared.stockLogs.unshift({
+    id: randomUUID(),
+    ingredient_id: ing.id,
+    ingredient_name: ing.name,
+    unit: ing.unit,
+    type: "created",
+    quantity: ing.quantity,
+    balance_after: ing.quantity,
+    by: actor.name,
+    note: "Ditambahkan via Admin",
+    created_at: nowIso,
+  });
+  return toAdminIngredient(ing);
 }
 
 export function updateAdminIngredient(
@@ -394,22 +451,25 @@ export function updateAdminIngredient(
 ): { ingredient: AdminIngredientRecord; recalculated_products: number } {
   assertAdmin(session);
   const data = IngredientCreateSchema.parse(raw);
-  const store = getAdminStore();
-  const ing = store.ingredients.find((i) => i.id === id);
+  const shared = getSharedStore();
+  const ing = shared.ingredients.find((i) => i.id === id);
   if (!ing) {
     throw new ApiException("not_found", "Bahan baku tidak ditemukan.", 404);
   }
   const oldCost = ing.cost_per_unit;
   ing.name = data.name;
-  ing.unit = data.unit;
+  ing.unit = normalizeUnit(data.unit);
   ing.cost_per_unit = data.cost_per_unit;
-  ing.min_stock = data.min_stock;
+  ing.low_threshold = data.min_stock;
   ing.updated_at = new Date().toISOString();
 
   const recalculated =
     oldCost !== ing.cost_per_unit ? recalculateProductCosts(ing.id) : 0;
 
-  return { ingredient: ing, recalculated_products: recalculated };
+  return {
+    ingredient: toAdminIngredient(ing),
+    recalculated_products: recalculated,
+  };
 }
 
 export function adjustAdminIngredient(
@@ -422,26 +482,44 @@ export function adjustAdminIngredient(
 } {
   const user = assertAdmin(session);
   const data = AdjustStockSchema.parse(raw);
-  const store = getAdminStore();
-  const ing = store.ingredients.find((i) => i.id === data.ingredient_id);
+  const shared = getSharedStore();
+  const ing = shared.ingredients.find((i) => i.id === data.ingredient_id);
   if (!ing) {
     throw new ApiException("not_found", "Bahan baku tidak ditemukan.", 404);
   }
 
+  const nowIso = new Date().toISOString();
   if (data.type === "restock") {
     let recalculated = 0;
+    const prev = ing.quantity;
     if (data.total_price && data.total_price > 0) {
-      const nextStock = ing.current_stock + data.qty;
+      const nextStock = ing.quantity + data.qty;
       ing.cost_per_unit =
-        (ing.current_stock * ing.cost_per_unit + data.total_price) / nextStock;
+        (ing.quantity * ing.cost_per_unit + data.total_price) / nextStock;
       recalculated = recalculateProductCosts(ing.id);
     }
-    ing.current_stock += data.qty;
-    ing.updated_at = new Date().toISOString();
-    return { ingredient: ing, recalculated_products: recalculated };
+    ing.quantity = Math.round((ing.quantity + data.qty) * 100) / 100;
+    if (ing.quantity > ing.capacity) ing.capacity = ing.quantity;
+    ing.updated_at = nowIso;
+    shared.stockLogs.unshift({
+      id: randomUUID(),
+      ingredient_id: ing.id,
+      ingredient_name: ing.name,
+      unit: ing.unit,
+      type: "in",
+      previous_qty: prev,
+      quantity: data.qty,
+      balance_after: ing.quantity,
+      by: user.name,
+      note: "Restock via Admin",
+      created_at: nowIso,
+    });
+    return {
+      ingredient: toAdminIngredient(ing),
+      recalculated_products: recalculated,
+    };
   }
 
-  // Waste oleh Owner/Manager -> alasan wajib, langsung disetujui & kurangi stok
   if (!data.reason) {
     throw new ApiException(
       "validation_failed",
@@ -449,16 +527,31 @@ export function adjustAdminIngredient(
       400,
     );
   }
-  if (data.qty > ing.current_stock) {
+  if (data.qty > ing.quantity) {
     throw new ApiException(
       "validation_failed",
-      `Jumlah melebihi sisa stok (${ing.current_stock} ${ing.unit}).`,
+      `Jumlah melebihi sisa stok (${ing.quantity} ${ing.unit}).`,
       400,
     );
   }
 
-  ing.current_stock = Math.max(0, ing.current_stock - data.qty);
-  ing.updated_at = new Date().toISOString();
+  const prev = ing.quantity;
+  ing.quantity = Math.max(0, Math.round((ing.quantity - data.qty) * 100) / 100);
+  ing.updated_at = nowIso;
+  shared.stockLogs.unshift({
+    id: randomUUID(),
+    ingredient_id: ing.id,
+    ingredient_name: ing.name,
+    unit: ing.unit,
+    type: "waste",
+    previous_qty: prev,
+    quantity: -data.qty,
+    balance_after: ing.quantity,
+    by: user.name,
+    note: data.reason,
+    created_at: nowIso,
+  });
+
   const wasteRecord: AdminWasteRecord = {
     id: `w-${Date.now()}`,
     ts: Date.now(),
@@ -468,8 +561,12 @@ export function adjustAdminIngredient(
     reason: data.reason,
     status: "approved",
   };
-  store.waste.push(wasteRecord);
-  return { ingredient: ing, recalculated_products: 0, waste: wasteRecord };
+  getAdminStore().waste.push(wasteRecord);
+  return {
+    ingredient: toAdminIngredient(ing),
+    recalculated_products: 0,
+    waste: wasteRecord,
+  };
 }
 
 export function reviewAdminWaste(
@@ -477,10 +574,11 @@ export function reviewAdminWaste(
   wasteId: string,
   raw: unknown,
 ): AdminWasteRecord {
-  assertAdmin(session);
+  const actor = assertAdmin(session);
   const { status } = ReviewWasteSchema.parse(raw);
-  const store = getAdminStore();
-  const w = store.waste.find((x) => x.id === wasteId);
+  const adminStore = getAdminStore();
+  const shared = getSharedStore();
+  const w = adminStore.waste.find((x) => x.id === wasteId);
   if (!w) {
     throw new ApiException("not_found", "Laporan waste tidak ditemukan.", 404);
   }
@@ -489,10 +587,25 @@ export function reviewAdminWaste(
   }
   w.status = status;
   if (status === "approved") {
-    const ing = store.ingredients.find((i) => i.id === w.ingredient_id);
+    const ing = shared.ingredients.find((i) => i.id === w.ingredient_id);
     if (ing) {
-      ing.current_stock = Math.max(0, ing.current_stock - w.qty);
-      ing.updated_at = new Date().toISOString();
+      const prev = ing.quantity;
+      const nowIso = new Date().toISOString();
+      ing.quantity = Math.max(0, Math.round((ing.quantity - w.qty) * 100) / 100);
+      ing.updated_at = nowIso;
+      shared.stockLogs.unshift({
+        id: randomUUID(),
+        ingredient_id: ing.id,
+        ingredient_name: ing.name,
+        unit: ing.unit,
+        type: "waste",
+        previous_qty: prev,
+        quantity: -w.qty,
+        balance_after: ing.quantity,
+        by: actor.name,
+        note: `Waste disetujui: ${w.reason}`,
+        created_at: nowIso,
+      });
     }
   }
   return w;
@@ -501,7 +614,11 @@ export function reviewAdminWaste(
 /* ================= D. Reports & Shifts ================= */
 export type ReportRange = "today" | "week" | "month";
 
-function resolveRange(rangeParam?: string | null, from?: string | null, to?: string | null): [number, number] {
+function resolveRange(
+  rangeParam?: string | null,
+  from?: string | null,
+  to?: string | null,
+): [number, number] {
   if (from && to) {
     const f = Date.parse(from);
     const t = Date.parse(to);
@@ -591,10 +708,10 @@ export function getAdminShiftsReport(
     rangeParam === "week" || rangeParam === "month" ? rangeParam : "today";
   const [start, end] = resolveRange(r, from, to);
 
-  const store = getAdminStore();
+  const adminStore = getAdminStore();
   const allSales = getCombinedSales();
 
-  const list = store.shifts
+  const list = adminStore.shifts
     .filter((s) => s.opened_at >= start && s.opened_at < end)
     .sort((a, b) => b.opened_at - a.opened_at)
     .map((sh) => {
@@ -638,7 +755,11 @@ const UserUpdateSchema = z.object({
   email: z.string().trim().email("Email tidak valid"),
   role: z.enum(["owner", "head_barista", "barista"]),
   is_active: z.boolean(),
-  password: z.string().min(6, "Password minimal 6 karakter").optional().or(z.literal("")),
+  password: z
+    .string()
+    .min(6, "Password minimal 6 karakter")
+    .optional()
+    .or(z.literal("")),
   pin: z
     .string()
     .regex(/^\d{6}$/, "PIN harus tepat 6 digit angka")
