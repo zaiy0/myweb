@@ -7,7 +7,7 @@ import { fmtRp } from "@/lib/format";
 import { useDialogLock } from "@/lib/useDialogLock";
 import type { ApiSchemas } from "@/types/api";
 import type { CSSProperties, FormEvent } from "react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 export function ProductSheet({
   optionGroups,
@@ -69,7 +69,8 @@ function ProductSheetForm({
   optionGroups: ApiSchemas["OptionGroup"][];
   onClose: () => void;
 }) {
-  const { addToCart } = useStore();
+  const { addToCart, triggerCartFly } = useStore();
+  const artworkRef = useRef<HTMLDivElement>(null);
   const visual = getProductVisual(product.name);
 
   const groups = useMemo(() => {
@@ -134,6 +135,7 @@ function ProductSheetForm({
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
+    const fallbackEl = artworkRef.current;
     addToCart({
       productId: product.id,
       productName: product.name,
@@ -144,11 +146,16 @@ function ProductSheetForm({
       note: note.trim(),
     });
     onClose();
+    triggerCartFly(product.name, qty, fallbackEl);
   };
 
   return (
     <div className="kk-sc">
-      <div className="kk-ph sh" style={{ "--h": visual.hue } as CSSProperties}>
+      <div
+        ref={artworkRef}
+        className="kk-ph sh"
+        style={{ "--h": visual.hue } as CSSProperties}
+      >
         <ProductArtwork visual={visual} />
       </div>
 

@@ -32,6 +32,7 @@ export interface AdminSession {
   user_id: string;
   name: string;
   email: string;
+  picture?: string;
   role: AdminRole;
   logged_in_at: string;
   exp: number;

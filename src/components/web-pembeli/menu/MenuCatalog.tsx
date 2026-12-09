@@ -123,7 +123,13 @@ export function MenuSection({ menu }: { menu: ApiSchemas["MenuResponse"] }) {
                 type="button"
                 className="kk-card"
                 disabled={!product.available}
-                onClick={() => openProduct(product)}
+                onClick={(e) =>
+                  openProduct(
+                    product,
+                    e.currentTarget.querySelector<HTMLElement>(".kk-ph") ??
+                      e.currentTarget,
+                  )
+                }
               >
                 <span
                   className="kk-ph"

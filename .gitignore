@@ -16,3 +16,5 @@ issue *
 *.md
 !README.md
 !docs/*.md
+docs
+contracts

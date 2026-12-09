@@ -102,7 +102,13 @@ export function FavoritesCarousel({
                 className="kk-circ"
                 type="button"
                 disabled={!slide.product.available}
-                onClick={() => openProduct(slide.product)}
+                onClick={(e) =>
+                  openProduct(
+                    slide.product,
+                    e.currentTarget.querySelector<HTMLElement>(".kk-ph") ??
+                      e.currentTarget,
+                  )
+                }
               >
                 <span
                   className="kk-ph"

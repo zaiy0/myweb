@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 type NavKey = "home" | "menu" | "ord" | "info";
 
 export function BottomNav() {
-  const { cartCount, openCart } = useStore();
+  const { cartCount, cartBumpKey, openCart } = useStore();
   const [active, setActive] = useState<NavKey>("home");
 
   useEffect(() => {
@@ -49,7 +49,13 @@ export function BottomNav() {
         </svg>
         <span>Menu</span>
       </a>
-      <button type="button" onClick={() => openCart("list")}>
+      <button
+        key={`bnav-cart-${cartBumpKey}`}
+        type="button"
+        data-cart-target="mobile"
+        className={cartBumpKey > 0 ? "kk-cart-bump" : undefined}
+        onClick={() => openCart("list")}
+      >
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path
             d="M3 4h2l2.4 11h10.2L20 7H6.2"
@@ -62,7 +68,7 @@ export function BottomNav() {
           <circle cx="9" cy="20" r="1.7" fill="currentColor" />
           <circle cx="17" cy="20" r="1.7" fill="currentColor" />
         </svg>
-        <span>Pembelian</span>
+        <span>Keranjang</span>
         {cartCount > 0 && <b>{cartCount}</b>}
       </button>
       <a href="#lokasi" className={active === "info" ? "on" : ""}>

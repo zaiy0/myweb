@@ -1,5 +1,6 @@
 "use client";
 
+import { ProfileDropdown } from "@/components/shared/ProfileDropdown";
 import { ROLE_LABEL } from "@/components/web-admin/adminFormatters";
 import type { AdminSession } from "@/types/api";
 import { toggleTheme } from "@/lib/theme";
@@ -174,16 +175,31 @@ export function AdminShell({ session, children }: AdminShellProps) {
             >
               ◐
             </button>
-            <div className="adm-me">
-              <span className="adm-av">{session.name.charAt(0).toUpperCase()}</span>
-              <div>
-                <b>{session.name}</b>
-                <small>{ROLE_LABEL[session.role]}</small>
-              </div>
-            </div>
-            <button type="button" className="adm-btn out" onClick={handleLogout}>
-              Keluar
-            </button>
+            <ProfileDropdown
+              name={session.name}
+              roleLabel={ROLE_LABEL[session.role].toUpperCase()}
+              email={session.email}
+              picture={session.picture}
+              stats={[
+                {
+                  icon: "shield",
+                  title: isOwner ? "Akses Penuh (Owner)" : "Akses Manajer",
+                  subtitle: isOwner
+                    ? "Produk, inventori, laporan, & kelola pengguna"
+                    : "Produk, inventori, & persetujuan waste",
+                  accent: "brand",
+                },
+                {
+                  icon: "clock",
+                  title: "Sesi Admin Aktif",
+                  subtitle: `Masuk pukul ${new Date(session.logged_in_at).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}`,
+                  accent: "ok",
+                },
+              ]}
+              secondaryActionLabel="Ganti Tema"
+              onSecondaryAction={toggleTheme}
+              onLogout={handleLogout}
+            />
           </div>
         </header>
 
