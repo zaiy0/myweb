@@ -16,4 +16,4 @@ issue *
 *.md
 !README.md
 docs
-bun.lock
+package-lock.json
