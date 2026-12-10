@@ -43,10 +43,10 @@ kopi-kami/
 1. Salin `.env.example` menjadi `.env` lalu isi `DATABASE_URL` dan `AUTH_SECRET`.
 2. Instal dependensi, siapkan database, dan jalankan server:
    ```bash
-   npm install
-   npm run db:push
-   npm run db:seed
-   npm run dev
+   bun install
+   bun run db:push
+   bun run db:seed
+   bun run dev
    ```
 
 - **Web Pembeli:** http://localhost:3000
@@ -57,8 +57,8 @@ kopi-kami/
 ## Pengujian & Verifikasi
 
 ```bash
-npm run api:types  # generate ulang tipe TypeScript dari contracts/openapi.yaml
-npm test           # jalankan QA & security test suite
-npm run lint       # ESLint
-npm run build      # production build Next.js
+bun run api:types  # generate ulang tipe TypeScript dari contracts/openapi.yaml
+bun test           # jalankan QA & security test suite
+bun run lint       # ESLint
+bun run build      # production build Next.js
 ```

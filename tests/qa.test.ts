@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { beforeEach, describe, it } from "node:test";
+import { beforeEach, describe, it } from "bun:test";
 import { POST as demoGooglePost } from "../src/app/api/auth/demo-google/route";
 import { GET as healthGet } from "../src/app/api/health/route";
 import {
