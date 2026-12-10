@@ -99,6 +99,14 @@ export interface AdminWasteRecord {
   status: "pending" | "approved" | "rejected";
 }
 
+export interface AdminPromoRecord {
+  id: string;
+  code: string;
+  discount_type: "PERCENT" | "FIXED";
+  value: number;
+  is_active: boolean;
+}
+
 export interface AdminUserPublic {
   id: string;
   name: string;
@@ -128,16 +136,60 @@ export interface AdminSaleRecord {
   status: "Paid" | "Void";
 }
 
+export interface AdminDashboardLowestStockItem {
+  id: string;
+  name: string;
+  unit: string;
+  current_stock: number;
+  min_stock: number;
+  capacity: number;
+  status: "ok" | "low" | "out";
+}
+
+export interface AdminDashboardRecentTx {
+  id: string;
+  ts: number;
+  items_summary: string;
+  total: number;
+  profit: number;
+  pay_method: "Cash" | "QRIS";
+}
+
+export interface AdminDashboardRecentWaste {
+  id: string;
+  ts: number;
+  ingredient_name: string;
+  unit: string;
+  qty: number;
+  reason: string;
+  reported_by: string;
+  cost: number;
+  status: "pending" | "approved" | "rejected";
+}
+
 export interface AdminDashboardResponse {
+  role: "owner" | "head_barista";
+  updated_at: string;
   today_revenue: number;
   today_cogs: number;
   today_net_profit: number;
   today_margin_pct: number;
   today_transactions: number;
+  month_revenue: number;
+  total_ingredients: number;
+  inventory_value: number;
+  month_waste_cost: number;
+  low_margin_products: { id: string; name: string; margin_pct: number }[];
+  shifts_need_review_count: number;
   top_menu: { name: string; qty: number } | null;
   low_stock: AdminIngredientRecord[];
+  lowest_stock: AdminDashboardLowestStockItem[];
   pending_waste_count: number;
   sales_7_days: { date: string; label: string; revenue: number }[];
+  sales_14_days: { date: string; label: string; revenue: number; cogs: number }[];
+  category_sales_today: { category: string; revenue: number }[];
+  recent_transactions: AdminDashboardRecentTx[];
+  recent_waste: AdminDashboardRecentWaste[];
 }
 
 export type ReportRange = "today" | "week" | "month";

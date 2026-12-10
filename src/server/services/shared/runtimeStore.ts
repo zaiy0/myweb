@@ -207,6 +207,14 @@ export interface IdempotencyEntry {
   response: unknown;
 }
 
+export interface AdminPromoRecord {
+  id: string;
+  code: string;
+  discount_type: "PERCENT" | "FIXED";
+  value: number;
+  is_active: boolean;
+}
+
 export interface RuntimeStore {
   hydrated: boolean;
   ingredients: IngredientRecord[];
@@ -219,6 +227,7 @@ export interface RuntimeStore {
   sales: AdminSaleRecord[];
   shifts: AdminShiftRecord[];
   waste: AdminWasteRecord[];
+  promos: AdminPromoRecord[];
 }
 
 export function effectiveProductPrice(
@@ -420,6 +429,22 @@ function createFreshStore(): RuntimeStore {
         qty: 10,
         reason: "Bubuk matcha menggumpal",
         status: "pending",
+      },
+    ],
+    promos: [
+      {
+        id: "0d1c8f6e-2f5b-4e8e-9d1a-6b2d3a1f0701",
+        code: "SELA10",
+        discount_type: "PERCENT",
+        value: 10,
+        is_active: true,
+      },
+      {
+        id: "0d1c8f6e-2f5b-4e8e-9d1a-6b2d3a1f0702",
+        code: "KOPIMINGGU",
+        discount_type: "FIXED",
+        value: 5000,
+        is_active: false,
       },
     ],
   };

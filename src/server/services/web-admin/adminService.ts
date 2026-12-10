@@ -28,6 +28,7 @@ import {
   toPublicUser,
   type AdminIngredientRecord,
   type AdminProductRecord,
+  type AdminPromoRecord,
   type AdminSaleRecord,
   type AdminShiftRecord,
   type AdminUserPublic,
@@ -152,24 +153,68 @@ export function authenticateAdmin(raw: unknown): Omit<AdminSession, "exp"> {
 
 /* ================= Dashboard ================= */
 export interface AdminDashboardResponse {
+  role: "owner" | "head_barista";
+  updated_at: string;
   today_revenue: number;
   today_cogs: number;
   today_net_profit: number;
   today_margin_pct: number;
   today_transactions: number;
+  month_revenue: number;
+  total_ingredients: number;
+  inventory_value: number;
+  month_waste_cost: number;
+  low_margin_products: { id: string; name: string; margin_pct: number }[];
+  shifts_need_review_count: number;
   top_menu: { name: string; qty: number } | null;
   low_stock: AdminIngredientRecord[];
+  lowest_stock: {
+    id: string;
+    name: string;
+    unit: string;
+    current_stock: number;
+    min_stock: number;
+    capacity: number;
+    status: "ok" | "low" | "out";
+  }[];
   pending_waste_count: number;
   sales_7_days: { date: string; label: string; revenue: number }[];
+  sales_14_days: { date: string; label: string; revenue: number; cogs: number }[];
+  category_sales_today: { category: string; revenue: number }[];
+  recent_transactions: {
+    id: string;
+    ts: number;
+    items_summary: string;
+    total: number;
+    profit: number;
+    pay_method: "Cash" | "QRIS";
+  }[];
+  recent_waste: {
+    id: string;
+    ts: number;
+    ingredient_name: string;
+    unit: string;
+    qty: number;
+    reason: string;
+    reported_by: string;
+    cost: number;
+    status: "pending" | "approved" | "rejected";
+  }[];
 }
 
 export function getAdminDashboard(
   session: AdminSession | null,
 ): AdminDashboardResponse {
-  assertAdmin(session);
+  const actor = assertAdmin(session);
   const store = getRuntimeStore();
   const allSales = getCombinedSales();
   const todayStart = startOfDayMs(0);
+  const nowDate = new Date();
+  const monthStart = new Date(
+    nowDate.getFullYear(),
+    nowDate.getMonth(),
+    1,
+  ).getTime();
   const now = Date.now() + 1;
 
   const todayPaid = allSales.filter(
@@ -179,30 +224,139 @@ export function getAdminDashboard(
   const todayCogs = todayPaid.reduce((acc, s) => acc + s.cogs, 0);
   const todayNetProfit = todayRevenue - todayCogs;
 
+  const monthRevenue = allSales
+    .filter((s) => s.status === "Paid" && s.ts >= monthStart && s.ts < now)
+    .reduce((acc, s) => acc + s.total, 0);
+
   const counts = new Map<string, number>();
+  const catMap = new Map<string, number>();
   for (const s of todayPaid) {
     for (const item of s.items) {
       counts.set(item.name, (counts.get(item.name) ?? 0) + item.qty);
+      const matchedProd = store.products.find((p) => p.id === item.product_id);
+      const cat = matchedProd?.category ?? "Kopi";
+      catMap.set(cat, (catMap.get(cat) ?? 0) + item.price * item.qty);
     }
   }
   const topEntry = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
 
-  const sales7Days: { date: string; label: string; revenue: number }[] = [];
-  for (let i = 6; i >= 0; i--) {
+  const sales14Days: {
+    date: string;
+    label: string;
+    revenue: number;
+    cogs: number;
+  }[] = [];
+  for (let i = 13; i >= 0; i--) {
     const from = startOfDayMs(i);
     const to = startOfDayMs(i - 1);
-    const rev = allSales
-      .filter((s) => s.status === "Paid" && s.ts >= from && s.ts < to)
-      .reduce((acc, s) => acc + s.total, 0);
+    const dayPaid = allSales.filter(
+      (s) => s.status === "Paid" && s.ts >= from && s.ts < to,
+    );
     const d = new Date(from);
-    sales7Days.push({
+    sales14Days.push({
       date: d.toISOString().slice(0, 10),
-      label: d.toLocaleDateString("id-ID", { weekday: "short" }),
-      revenue: rev,
+      label: `${d.getDate()}/${d.getMonth() + 1}`,
+      revenue: dayPaid.reduce((acc, s) => acc + s.total, 0),
+      cogs: dayPaid.reduce((acc, s) => acc + s.cogs, 0),
     });
   }
 
+  const sales7Days = sales14Days.slice(-7).map((d) => ({
+    date: d.date,
+    label: new Date(d.date).toLocaleDateString("id-ID", { weekday: "short" }),
+    revenue: d.revenue,
+  }));
+
+  const inventoryValue = Math.round(
+    store.ingredients.reduce(
+      (sum, i) => sum + i.quantity * i.cost_per_unit,
+      0,
+    ),
+  );
+
+  const ingById = new Map(store.ingredients.map((i) => [i.id, i]));
+  const monthWasteCost = Math.round(
+    store.waste
+      .filter((w) => w.ts >= monthStart && w.status !== "rejected")
+      .reduce((sum, w) => {
+        const ing = ingById.get(w.ingredient_id);
+        return sum + w.qty * (ing?.cost_per_unit ?? 0);
+      }, 0),
+  );
+
+  const lowMarginProducts = store.products
+    .filter((p) => !p.deleted_at)
+    .map((p) => {
+      const eff = effectiveProductPrice(p);
+      const marginPct =
+        eff > 0 ? Math.round(((eff - p.cost_price) / eff) * 1000) / 10 : 0;
+      return { id: p.id, name: p.name, margin_pct: marginPct };
+    })
+    .filter((p) => p.margin_pct < 40)
+    .sort((a, b) => a.margin_pct - b.margin_pct);
+
+  const lowestStock = [...store.ingredients]
+    .sort(
+      (a, b) =>
+        a.quantity / Math.max(a.capacity, 1) -
+        b.quantity / Math.max(b.capacity, 1),
+    )
+    .slice(0, 5)
+    .map((i) => ({
+      id: i.id,
+      name: i.name,
+      unit: i.unit,
+      current_stock: i.quantity,
+      min_stock: i.low_threshold,
+      capacity: Math.max(i.capacity, 1),
+      status: (i.quantity <= 0
+        ? "out"
+        : i.quantity <= i.low_threshold
+          ? "low"
+          : "ok") as "ok" | "low" | "out",
+    }));
+
+  const shiftsNeedReviewCount = store.shifts.filter(
+    (s) =>
+      s.closed_at !== null &&
+      s.physical_cash !== null &&
+      Math.abs((s.physical_cash ?? 0) - s.expected_cash) > 0,
+  ).length;
+
+  const recentTransactions = [...allSales]
+    .filter((s) => s.status === "Paid")
+    .sort((a, b) => b.ts - a.ts)
+    .slice(0, 5)
+    .map((s) => ({
+      id: s.id,
+      ts: s.ts,
+      items_summary: s.items.map((x) => `${x.qty}× ${x.name}`).join(", "),
+      total: s.total,
+      profit: s.total - s.cogs,
+      pay_method: s.pay_method,
+    }));
+
+  const recentWaste = [...store.waste]
+    .sort((a, b) => b.ts - a.ts)
+    .slice(0, 4)
+    .map((w) => {
+      const ing = ingById.get(w.ingredient_id);
+      return {
+        id: w.id,
+        ts: w.ts,
+        ingredient_name: ing?.name ?? "Bahan",
+        unit: ing?.unit ?? "",
+        qty: w.qty,
+        reason: w.reason,
+        reported_by: w.reported_by,
+        cost: Math.round(w.qty * (ing?.cost_per_unit ?? 0)),
+        status: w.status,
+      };
+    });
+
   return {
+    role: actor.role === "owner" ? "owner" : "head_barista",
+    updated_at: new Date().toISOString(),
     today_revenue: todayRevenue,
     today_cogs: todayCogs,
     today_net_profit: todayNetProfit,
@@ -211,12 +365,26 @@ export function getAdminDashboard(
         ? Math.round((todayNetProfit / todayRevenue) * 1000) / 10
         : 0,
     today_transactions: todayPaid.length,
+    month_revenue: monthRevenue,
+    total_ingredients: store.ingredients.length,
+    inventory_value: inventoryValue,
+    month_waste_cost: monthWasteCost,
+    low_margin_products: lowMarginProducts,
+    shifts_need_review_count: shiftsNeedReviewCount,
     top_menu: topEntry ? { name: topEntry[0], qty: topEntry[1] } : null,
     low_stock: store.ingredients
       .filter((i) => i.quantity <= i.low_threshold)
       .map(toAdminIngredient),
+    lowest_stock: lowestStock,
     pending_waste_count: store.waste.filter((w) => w.status === "pending").length,
     sales_7_days: sales7Days,
+    sales_14_days: sales14Days,
+    category_sales_today: [...catMap.entries()].map(([category, revenue]) => ({
+      category,
+      revenue,
+    })),
+    recent_transactions: recentTransactions,
+    recent_waste: recentWaste,
   };
 }
 
@@ -747,11 +915,11 @@ export function getAdminShiftsReport(
   };
 }
 
-/* ================= Users & PIN (Owner only) ================= */
+/* ================= Users & PIN (Owner only — 2 role Web Admin: Owner & Head Barista) ================= */
 const UserCreateSchema = z.object({
   name: z.string().trim().min(1, "Nama wajib diisi").max(60),
   email: z.string().trim().email("Email tidak valid"),
-  role: z.enum(["owner", "head_barista", "barista", "kasir"]),
+  role: z.enum(["owner", "head_barista"]),
   is_active: z.boolean().default(true),
   password: z.string().min(6, "Password minimal 6 karakter"),
   pin: z.string().regex(/^\d{6}$/, "PIN harus tepat 6 digit angka"),
@@ -761,7 +929,7 @@ const UserUpdateSchema = z.object({
   id: z.string().min(1),
   name: z.string().trim().min(1, "Nama wajib diisi").max(60),
   email: z.string().trim().email("Email tidak valid"),
-  role: z.enum(["owner", "head_barista", "barista", "kasir"]),
+  role: z.enum(["owner", "head_barista"]),
   is_active: z.boolean(),
   password: z
     .string()
@@ -777,7 +945,9 @@ const UserUpdateSchema = z.object({
 
 export function listAdminUsers(session: AdminSession | null): AdminUserPublic[] {
   assertOwner(session);
-  return getRuntimeStore().users.map(toPublicUser);
+  return getRuntimeStore()
+    .users.filter((u) => u.role === "owner" || u.role === "head_barista")
+    .map(toPublicUser);
 }
 
 export async function createAdminUser(
@@ -852,6 +1022,97 @@ export async function updateAdminUser(
 
   await persistStaffUserUpdate(user);
   return toPublicUser(user);
+}
+
+/* ================= Promos ================= */
+const PromoUpsertSchema = z.object({
+  id: z.string().optional(),
+  code: z
+    .string()
+    .trim()
+    .min(3, "Kode promo minimal 3 karakter")
+    .max(30)
+    .transform((v) => v.toUpperCase()),
+  discount_type: z.enum(["PERCENT", "FIXED"]),
+  value: z.number().int().positive("Nilai diskon harus lebih dari 0"),
+  is_active: z.boolean().default(true),
+});
+
+export function listAdminPromos(session: AdminSession | null): {
+  promos: AdminPromoRecord[];
+  promo_products: AdminProductRecord[];
+} {
+  assertAdmin(session);
+  const store = getRuntimeStore();
+  return {
+    promos: [...store.promos],
+    promo_products: store.products
+      .filter((p) => !p.deleted_at && p.is_promo)
+      .map(toAdminProduct),
+  };
+}
+
+export function createAdminPromo(
+  session: AdminSession | null,
+  raw: unknown,
+): AdminPromoRecord {
+  assertAdmin(session);
+  const data = PromoUpsertSchema.parse(raw);
+  if (data.discount_type === "PERCENT" && data.value > 99) {
+    throw new ApiException(
+      "validation_failed",
+      "Diskon persen maksimal 99%.",
+      400,
+    );
+  }
+  const store = getRuntimeStore();
+  if (store.promos.some((p) => p.code.toUpperCase() === data.code)) {
+    throw new ApiException("conflict", "Kode promo sudah ada.", 409);
+  }
+  const record: AdminPromoRecord = {
+    id: randomUUID(),
+    code: data.code,
+    discount_type: data.discount_type,
+    value: data.value,
+    is_active: data.is_active,
+  };
+  store.promos.push(record);
+  return record;
+}
+
+export function updateAdminPromo(
+  session: AdminSession | null,
+  raw: unknown,
+): AdminPromoRecord {
+  assertAdmin(session);
+  const data = PromoUpsertSchema.parse(raw);
+  if (!data.id) {
+    throw new ApiException("validation_failed", "ID promo wajib diisi.", 400);
+  }
+  if (data.discount_type === "PERCENT" && data.value > 99) {
+    throw new ApiException(
+      "validation_failed",
+      "Diskon persen maksimal 99%.",
+      400,
+    );
+  }
+  const store = getRuntimeStore();
+  const promo = store.promos.find((p) => p.id === data.id);
+  if (!promo) {
+    throw new ApiException("not_found", "Promo tidak ditemukan.", 404);
+  }
+  if (
+    store.promos.some(
+      (p) => p.code.toUpperCase() === data.code && p.id !== promo.id,
+    )
+  ) {
+    throw new ApiException("conflict", "Kode promo sudah dipakai.", 409);
+  }
+  promo.code = data.code;
+  promo.discount_type = data.discount_type;
+  promo.value = data.value;
+  promo.is_active = data.is_active;
+  return promo;
 }
 
 export { effectiveProductPrice };

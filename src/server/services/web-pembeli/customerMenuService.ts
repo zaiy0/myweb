@@ -187,8 +187,13 @@ export async function validateV1Promo(
     } catch {
       promo = code === "SELA10" ? { discountType: "PERCENT", value: 10 } : null;
     }
-  } else if (code === "SELA10") {
-    promo = { discountType: "PERCENT", value: 10 };
+  } else {
+    const rtPromo = getRuntimeStore().promos.find(
+      (p) => p.is_active && p.code.toUpperCase() === code,
+    );
+    if (rtPromo) {
+      promo = { discountType: rtPromo.discount_type, value: rtPromo.value };
+    }
   }
 
   if (!promo) {

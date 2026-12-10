@@ -18,7 +18,7 @@ export function AdminUsersView({
 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
-  const [role, setRole] = useState<AdminRole>("barista");
+  const [role, setRole] = useState<AdminRole>("head_barista");
   const [isActive, setIsActive] = useState(true);
   const [password, setPassword] = useState("");
   const [pin, setPin] = useState("");
@@ -40,7 +40,7 @@ export function AdminUsersView({
     if (u === "new") {
       setName("");
       setEmail("");
-      setRole("barista");
+      setRole("head_barista");
       setIsActive(true);
       setPassword("");
       setPin("");
@@ -104,6 +104,7 @@ export function AdminUsersView({
       </div>
 
       <section className="adm-p2">
+        <h2>Akun Web Admin (Owner &amp; Head Barista)</h2>
         <div className="adm-tw">
           <table>
             <thead>
@@ -151,6 +152,48 @@ export function AdminUsersView({
         </div>
       </section>
 
+      <section className="adm-p2">
+        <h2>Matriks Hak Akses &amp; Modul</h2>
+        <div className="adm-tw">
+          <table>
+            <thead>
+              <tr>
+                <th>Modul</th>
+                <th>Owner</th>
+                <th>Head Barista</th>
+              </tr>
+            </thead>
+            <tbody>
+              {[
+                ["Ringkasan & Laba/Rugi", true, true],
+                ["Menu dan HPP", true, true],
+                ["Stock & Waste", true, true],
+                ["Tutup Kasir (Audit Blind Close)", true, true],
+                ["Promo & Voucher", true, true],
+                ["Otorisasi PIN 6 Digit (Void POS)", true, true],
+                ["Akses dan modul (Kelola Akun)", true, false],
+              ].map(([modul, ownerOk, headOk]) => (
+                <tr key={String(modul)}>
+                  <td>
+                    <b>{modul}</b>
+                  </td>
+                  <td>
+                    <span className={`adm-pill ${ownerOk ? "ok" : "n"}`}>
+                      {ownerOk ? "Diizinkan" : "Tidak"}
+                    </span>
+                  </td>
+                  <td>
+                    <span className={`adm-pill ${headOk ? "ok" : "n"}`}>
+                      {headOk ? "Diizinkan" : "Khusus Owner"}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
       {editing !== null && (
         <AdminModal onClose={() => setEditing(null)}>
           <h2>{editing === "new" ? "Tambah staf" : "Edit staf"}</h2>
@@ -181,7 +224,6 @@ export function AdminUsersView({
               >
                 <option value="owner">Owner</option>
                 <option value="head_barista">Head Barista</option>
-                <option value="barista">Barista</option>
               </select>
             </label>
             <label className="adm-f">
