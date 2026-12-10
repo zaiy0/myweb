@@ -1,3 +1,4 @@
+/// <reference types="bun" />
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "bun:test";
 import { POST as demoGooglePost } from "../src/app/api/auth/demo-google/route";
@@ -371,15 +372,27 @@ describe("Kopi Kami QA & Security Suite (Next.js Modular Monolith)", () => {
     const pinAuth = verifySupervisorPin("123456");
     assert.equal(pinAuth.role, "owner");
 
-    const newCashier = await createAdminUser(ownerSession, {
-      name: "Dina Kasir",
+    const newHead = await createAdminUser(ownerSession, {
+      name: "Dina Head",
       email: "dina@kopikami.id",
-      role: "kasir",
+      role: "head_barista",
       is_active: true,
       password: "password123",
       pin: "777888",
     });
-    assert.equal(newCashier.role, "kasir");
+    assert.equal(newHead.role, "head_barista");
+
+    // Web Admin hanya mengizinkan role owner & head_barista
+    await assert.rejects(() =>
+      createAdminUser(ownerSession, {
+        name: "Bukan Admin",
+        email: "nonadmin@kopikami.id",
+        role: "kasir",
+        is_active: true,
+        password: "password123",
+        pin: "333444",
+      }),
+    );
 
     await adjustAdminIngredient(ownerSession, {
       ingredient_id: milk.id,

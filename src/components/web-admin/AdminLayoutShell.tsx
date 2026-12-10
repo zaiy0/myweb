@@ -14,33 +14,48 @@ interface AdminShellProps {
 }
 
 const NAV_ITEMS = [
-  { href: "/admin/dashboard", label: "Dashboard", icon: "dash", ownerOnly: false },
-  { href: "/admin/products", label: "Menu dan Promo", icon: "book", ownerOnly: false },
-  { href: "/admin/inventory", label: "Inventori", icon: "box", ownerOnly: false },
-  { href: "/admin/reports", label: "Laporan dan Audit", icon: "chart", ownerOnly: false },
-  { href: "/admin/users", label: "Pengguna", icon: "users", ownerOnly: true },
+  { href: "/admin/dashboard", label: "Ringkasan", icon: "dash", ownerOnly: false },
+  { href: "/admin/reports", label: "Laba/Rugi", icon: "chart", ownerOnly: false },
+  { href: "/admin/products", label: "Menu dan HPP", icon: "book", ownerOnly: false },
+  { href: "/admin/inventory", label: "Stock", icon: "box", ownerOnly: false },
+  { href: "/admin/waste", label: "Waste", icon: "waste", ownerOnly: false },
+  { href: "/admin/shifts", label: "Tutup Kasir", icon: "shift", ownerOnly: false },
+  { href: "/admin/promos", label: "Promo", icon: "tag", ownerOnly: false },
+  { href: "/admin/users", label: "Akses dan modul", icon: "users", ownerOnly: true },
 ] as const;
 
 const PAGE_HEADINGS: Record<string, { title: string; subtitle: string }> = {
   "/admin/dashboard": {
-    title: "Dashboard",
-    subtitle: "/admin/dashboard · ringkasan omzet & stok hari ini",
-  },
-  "/admin/products": {
-    title: "Menu dan Promo",
-    subtitle: "/admin/products · katalog, resep, dan HPP otomatis",
-  },
-  "/admin/inventory": {
-    title: "Inventori",
-    subtitle: "/admin/inventory · stok gudang, restock, dan waste",
+    title: "Ringkasan",
+    subtitle: "/admin/dashboard · pantau omzet, HPP, stok & waste real-time",
   },
   "/admin/reports": {
-    title: "Laporan dan Audit",
-    subtitle: "/admin/reports · keuangan, audit shift blind close, dan transaksi",
+    title: "Laba/Rugi",
+    subtitle: "/admin/reports · pendapatan, HPP, margin, dan riwayat transaksi",
+  },
+  "/admin/products": {
+    title: "Menu dan HPP",
+    subtitle: "/admin/products · katalog, resep (BOM), dan HPP otomatis",
+  },
+  "/admin/inventory": {
+    title: "Stock",
+    subtitle: "/admin/inventory · saldo bahan baku, restock, dan batas minimum",
+  },
+  "/admin/waste": {
+    title: "Waste",
+    subtitle: "/admin/waste · laporan bahan rusak, biaya waste, dan persetujuan",
+  },
+  "/admin/shifts": {
+    title: "Tutup Kasir",
+    subtitle: "/admin/shifts · audit selisih kas Blind Close per shift kasir",
+  },
+  "/admin/promos": {
+    title: "Promo",
+    subtitle: "/admin/promos · kelola kode voucher & menu promo aktif",
   },
   "/admin/users": {
-    title: "Pengguna",
-    subtitle: "/admin/users · staf, role, dan PIN 6 digit",
+    title: "Akses dan modul",
+    subtitle: "/admin/users · akun Owner & Head Barista, PIN 6 digit, & hak akses",
   },
 };
 
@@ -93,6 +108,57 @@ function NavIcon({ name }: { name: (typeof NAV_ITEMS)[number]["icon"] }) {
           strokeWidth="2.4"
           strokeLinecap="round"
         />
+      </svg>
+    );
+  }
+  if (name === "waste") {
+    return (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path
+          d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+  if (name === "shift") {
+    return (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <rect
+          x="3"
+          y="6"
+          width="18"
+          height="13"
+          rx="2"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+        />
+        <path
+          d="M3 10h18M7 15h4"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+        />
+      </svg>
+    );
+  }
+  if (name === "tag") {
+    return (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path
+          d="M20 12l-8 8-9-9V4h7l10 8z"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinejoin="round"
+        />
+        <circle cx="8" cy="8" r="1.5" fill="currentColor" />
       </svg>
     );
   }
